@@ -51,7 +51,7 @@ Start from this and delete what you already know:
   it puts the user's last pick first (from `renders/settings.json`), then Seedance 2.5, then the rest. Add
   a cost to a note only from `estimate_credits`. The answer is `<recipe>:<model>` (fill that recipe with
   `--model <model>`) or a bare `<recipe>` (fill it without `--model`). The script keeps at most 8 choices,
-  the most a card shows; when it has more, add `"other": "Another recipe"` so the user can type any recipe name.
+  the most a card shows; whenever it returns 8, add `"other": "Another recipe"` so the user can type any recipe name.
 - `where`: only when both a cloud and a local runner are connected and settings do not say.
 - `key`: only when the runner you will use needs a key and `canvas secret list` does not show it. The
   cloud MCP and a signed-in `comfy` CLI need none. Use the variable name the tool reads.
