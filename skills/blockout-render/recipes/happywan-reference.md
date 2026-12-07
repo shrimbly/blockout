@@ -3,7 +3,9 @@
 HappyWan (Wan 4.0, Alibaba) reference-to-video (`HappyWanReferenceToVideoApi`, "HappyWan Reference to Video"),
 released on ComfyUI on 2026-12-07. Built from Comfy's `api_happywan_r2v` template with the same blockout chain
 as the Seedance recipe. A paid partner node: it spends Comfy credits on cloud and on a local ComfyUI alike, and
-needs ComfyUI 0.47.4 or later locally (Comfy Cloud has it).
+needs ComfyUI 0.47.4 or later. On 2026-12-07 the node was only on ComfyUI's master branch (0.47.4 not
+released yet) and Comfy Cloud, which follows stable releases, did not have it or its templates. If `get_node
+HappyWanReferenceToVideoApi` / `comfy nodes show` does not find it, say so and offer Seedance instead.
 
 - **Models** (`happywan.model`, set with `fill --model`): `happywan` (the default, for finished renders) and
   `happywan-prime` (faster, costs more per second). Both take the same inputs.
