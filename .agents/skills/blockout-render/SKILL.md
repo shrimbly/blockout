@@ -1,6 +1,6 @@
 ---
 name: blockout-render
-description: Turn a Blockout export (the whole timeline, every shot, as one reference video) into a finished video by running a ComfyUI reference-to-video workflow (Seedance 2.5 or any saved "recipe") on Comfy Cloud or the user's local ComfyUI. Use only when the user asks to render, generate or "run through Comfy / Seedance" a Blockout timeline or shot, asks for another take of a render, asks to upscale a render or the latest chat video (/upscale, SeedVR2), or asks to save or adapt a ComfyUI workflow for Blockout. Not for building the scene or camera (that is the blockout skill), and not for general ComfyUI work.
+description: Turn a Blockout export (the whole timeline, every shot, as one reference video) into a finished video by running a ComfyUI reference-to-video workflow (Seedance 2.5, HappyWan / Wan 4.0, or any saved "recipe") on Comfy Cloud or the user's local ComfyUI. Use only when the user asks to render, generate or "run through Comfy / Seedance / HappyWan" a Blockout timeline or shot, asks for another take of a render, asks to upscale a render or the latest chat video (/upscale, SeedVR2), or asks to save or adapt a ComfyUI workflow for Blockout. Not for building the scene or camera (that is the blockout skill), and not for general ComfyUI work.
 ---
 
 # Blockout render
@@ -50,9 +50,9 @@ expect to ask for the rest. A request typed by hand is the same thing.
 Work out everything you can without asking, in this order: what the request says, files attached to it,
 `renders/settings.json`, the brief, what is connected. Then put only what is still open on **one question
 card** (references/questions.md has the card to start from): what sets the look and the images for it,
-which model when the recipe offers more than one, where to run when both cloud and local are connected,
-and a key block when the runner needs a key that `canvas secret list` does not show. If nothing is open,
-skip the card. Do the free work (export, brief, render folder) while the user answers.
+**which model** (always, unless the request names one: the user picks it on this card), where to run when
+both cloud and local are connected, and a key block when the runner needs a key that `canvas secret list`
+does not show. Do the free work (export, brief, render folder) while the user answers.
 
 
 - What to render: **the whole timeline, all shots, as one reference video and one render.** The shots are
@@ -97,8 +97,13 @@ node <skill>/scripts/recipe.mjs list --root <scene folder>     # the user's reci
 node <skill>/scripts/recipe.mjs slots <recipe.json>            # where video, images, audio, prompt and settings go
 ```
 
-Use the recipe the user names, else their last one (`renders/settings.json`), else
-`seedance-2.5-reference` (the `upscale-…` recipes are only for upscaling). Read the recipe's `.md` notes if it has them. How slots are found, how to save a
+The recipe and model are the user's answer to the card's Model question (or the model the request names).
+The choices come from `recipe.mjs models --root <scene folder>`, which lists them in card order with the
+last pick first: Seedance 2.5 (`seedance-2.5-reference`), HappyWan and HappyWan Prime (`happywan-reference`
+with `--model happywan` or `--model happywan-prime`), and the user's own recipes. Each recipe has its own
+example prompt and reference tags (`@video_1` for Seedance, `@Video1` for HappyWan): write the prompt for
+the recipe that was picked, and if the user switches model, adapt it again from that recipe's example (the
+`upscale-…` recipes are only for upscaling). Read the recipe's `.md` notes if it has them. How slots are found, how to save a
 new recipe and what to do when a graph does not fit: references/recipes.md.
 
 Write the prompt to `<render folder>/prompt.txt`: read the recipe's example prompt in full
@@ -110,7 +115,7 @@ following references/prompt.md. Then upload the inputs
 node <skill>/scripts/recipe.mjs fill <recipe.json> --out <render folder>/workflow.json \
   --video <uploaded blockout name> --image <uploaded image 1> --image <uploaded image 2> \
   --audio <uploaded audio name | none> --prompt-file <render folder>/prompt.txt \
-  --duration <whole seconds> --ratio <ratio from the brief> --prefix blockout/<scene>/timeline
+  --duration <whole seconds> --ratio <ratio from the brief> [--model <the picked model>] --prefix blockout/<scene>/timeline
 ```
 
 Images go in the order the prompt names them (`@image_1`, `@image_2`, …). Fewer images than the recipe has
@@ -205,12 +210,13 @@ Put the result in the render folder as `render.mp4`, with `workflow.json`, `prom
 `blockout.mp4`, the reference images under `refs/`, and a `render.json`:
 
 ```json
-{ "recipe": "seedance-2.5-reference", "where": "cloud", "runner": "comfy-cloud-mcp", "job": "<id>",
+{ "recipe": "seedance-2.5-reference", "model": "Seedance 2.5", "where": "cloud", "runner": "comfy-cloud-mcp", "job": "<id>",
   "shots": "all", "seed": 1, "duration": 11, "ratio": "9:16", "seconds": 220, "credits": null }
 ```
 
-Write `{ "where": …, "runner": …, "recipe": … }` to `<scene folder>/renders/settings.json` so the next
-render starts from the same choices. Then show it in the chat, where it plays in place:
+Write `{ "where": …, "runner": …, "recipe": …, "model": … }` to `<scene folder>/renders/settings.json` (keep
+its other keys, such as `upscale`) so the next render starts from the same choices and the card shows that
+model first. Then show it in the chat, where it plays in place:
 
 ```bash
 node bin/canvas.mjs say --reply <promptId> --attach <render folder>/render.mp4 "Render done in 3m 40s, Seedance 2.5 on Comfy Cloud. Saved in <render folder>."

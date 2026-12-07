@@ -45,6 +45,13 @@ from the section list below. Adapt it like this:
 
 The sections below say where each section's facts come from.
 
+## Reference tags
+
+Each model spells the references its own way; use the spelling of the recipe's example prompt and notes.
+Seedance: `@video_1`, `@image_1`, `@audio_1`. HappyWan: `@Video1`, `@Image1`, `@Audio1` (any other spelling
+reaches the model as plain text). The sections below use the Seedance spelling. `recipe.mjs fill` warns when
+the prompt uses the wrong one.
+
 ## Sections
 
 **References:** what each reference is for, by its tag. Say that the blocking, camera path, speed and

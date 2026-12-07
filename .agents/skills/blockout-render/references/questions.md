@@ -35,8 +35,9 @@ Start from this and delete what you already know:
     "placeholder": "Who is in it, where, the light, the film look", "when": { "look": "words" } },
   { "id": "model", "q": "Which model?",
     "options": [
-      { "value": "<input value>", "label": "<model>", "note": "<what it is best at, about n credits>" },
-      { "value": "<input value>", "label": "<cheaper model>", "note": "<faster and cheaper, about n credits>" } ] },
+      { "value": "seedance-2.5-reference", "label": "Seedance 2.5", "note": "Your original workflow" },
+      { "value": "happywan-reference:happywan", "label": "HappyWan", "note": "Wan 4.0, up to 45s, sound made with the picture" },
+      { "value": "happywan-reference:happywan-prime", "label": "HappyWan Prime", "note": "Faster, costs more per second" } ] },
   { "id": "where", "q": "Where should it run?",
     "options": [
       { "value": "cloud", "label": "Comfy Cloud", "note": "Nothing to set up." },
@@ -45,8 +46,11 @@ Start from this and delete what you already know:
     "note": "Needed to run from here. Create one in your Comfy account settings." } ] }
 ```
 
-- `model`: only when the recipe's model node offers a choice (read the options from the node:
-  `get_node` / `comfy nodes show`). Use the node's own values.
+- `model`: always, unless the request names a model. Take the options from
+  `node <skill>/scripts/recipe.mjs models --root <scene folder> --json` (value, label, note), in that order:
+  it puts the user's last pick first (from `renders/settings.json`), then Seedance 2.5, then the rest. Add
+  a cost to a note only from `estimate_credits`. The answer is `<recipe>` or `<recipe>:<model>`: fill that
+  recipe with `--model <model>`.
 - `where`: only when both a cloud and a local runner are connected and settings do not say.
 - `key`: only when the runner you will use needs a key and `canvas secret list` does not show it. The
   cloud MCP and a signed-in `comfy` CLI need none. Use the variable name the tool reads.

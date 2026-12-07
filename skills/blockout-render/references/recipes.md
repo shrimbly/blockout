@@ -8,6 +8,7 @@ format**, with an optional notes file beside it.
 <scene folder>/recipes/my-look.md       notes for you: limits, what each image slot is for, quirks
 <scene folder>/recipes/my-look.prompt.txt   the full prompt the workflow came with: the example to adapt
 <skill>/recipes/seedance-2.5-reference.json   built in, made from the user's Seedance 2.5 example
+<skill>/recipes/happywan-reference.json       built in, HappyWan (Wan 4.0) with the same blockout chain
 ```
 
 The editor format (a file with `nodes` and `links`) cannot be filled. Ask for the API export, or convert it:
@@ -27,6 +28,7 @@ you need the API JSON (`get_saved_workflow`, or export it from ComfyUI).
 | model | the node with a prompt that draws on the most loaders | (not filled; it holds the next four) |
 | prompt | the model's `prompt` / `text` input | `prompt.txt` |
 | duration, ratio, resolution, seed | inputs of the model ending in those names | from the brief and the user |
+| model | the model node's own `model` input (a list such as `happywan` / `happywan-prime`) | `--model`, the card's Model answer |
 | save | the node with `filename_prefix` | `blockout/<scene>/timeline` |
 
 "→ model.reference_images.image_1" in the output is the model input a loader feeds. "(through other
