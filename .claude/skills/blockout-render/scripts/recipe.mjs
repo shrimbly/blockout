@@ -256,16 +256,19 @@ export const DEFAULT_RECIPE = 'seedance-2.5-reference';
  *  from <scene folder>/renders/settings.json) first, then the default recipe, then the rest. Upscale recipes are left
  *  out. Each is { value: "<recipe>" or "<recipe>:<model>", label, note, recipe, model, file }. */
 export function modelChoices(recipes, settings = {}) {
-  const seen = new Set();
+  const seen = new Set(), builtin = (r) => path.dirname(path.resolve(r.file || '')) === BUILTIN;
   const all = recipes.filter((r) => !r.name.startsWith('upscale-') && !seen.has(r.name) && seen.add(r.name)).flatMap((r) => {
     const known = MODEL_CHOICES[r.model];
     if (!known) return [{ value: r.name, label: r.name, note: r.model || 'saved recipe', recipe: r.name, model: null, file: r.file }];
-    return known.map((k) => ({ value: known.length > 1 ? `${r.name}:${k.model}` : r.name, label: k.label, note: k.note, recipe: r.name, model: k.model, file: r.file }));
+    // a saved recipe on a known node is named after the recipe, so it never looks like the built-in one
+    const own = !builtin(r);
+    return known.map((k) => ({ value: known.length > 1 ? `${r.name}:${k.model}` : r.name, label: own ? (known.length > 1 ? `${r.name} (${k.label})` : r.name) : k.label, note: own ? `Your recipe, ${k.label}` : k.note, recipe: r.name, model: k.model, file: r.file }));
   });
   const isLast = (c) => settings.recipe === c.recipe && (!settings.model || !c.model || settings.model === c.model);
   const rank = (c) => (isLast(c) ? 0 : c.recipe === DEFAULT_RECIPE ? 1 : 2);
   const last = all.findIndex(isLast);
-  return all.map((c, i) => ({ c, i, r: rank(c) === 0 && i !== last ? 2 : rank(c) })).sort((a, b) => a.r - b.r || a.i - b.i).map((x) => x.c);
+  // a card shows at most 8 options
+  return all.map((c, i) => ({ c, i, r: rank(c) === 0 && i !== last ? 2 : rank(c) })).sort((a, b) => a.r - b.r || a.i - b.i).map((x) => x.c).slice(0, 8);
 }
 
 /** Make scenes/renders/<scene>-<shot>-<date>-<time>/ and return its path. */

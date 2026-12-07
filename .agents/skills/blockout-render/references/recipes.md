@@ -28,7 +28,7 @@ you need the API JSON (`get_saved_workflow`, or export it from ComfyUI).
 | model | the node with a prompt that draws on the most loaders | (not filled; it holds the next four) |
 | prompt | the model's `prompt` / `text` input | `prompt.txt` |
 | duration, ratio, resolution, seed | inputs of the model ending in those names | from the brief and the user |
-| model | the model node's own `model` input (a list such as `happywan` / `happywan-prime`) | `--model`, the card's Model answer |
+| model choice | the model node's own `model` input (a list such as `happywan` / `happywan-prime`) | `--model`, the card's Model answer |
 | save | the node with `filename_prefix` | `blockout/<scene>/timeline` |
 
 "→ model.reference_images.image_1" in the output is the model input a loader feeds. "(through other

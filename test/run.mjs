@@ -896,6 +896,10 @@ test('render models: HappyWan is a recipe beside Seedance, picked on the card wi
   assert.deepEqual(modelChoices(all, { recipe: 'happywan-reference', model: 'happywan-prime' }).map((c) => c.label), ['HappyWan Prime', 'Seedance 2.5', 'HappyWan']);
   const mine = [{ name: 'my-look', file: '/x/my-look.json', model: 'SomeNode' }, ...all];
   assert.deepEqual(modelChoices(mine, { recipe: 'my-look' }).map((c) => c.value)[0], 'my-look');
+  // a saved recipe on the Seedance node is named after itself; the card never gets more than 8 choices
+  assert.equal(modelChoices([{ name: 'my-sd', file: '/x/my-sd.json', model: 'ByteDance2ReferenceNodeV2' }, ...all]).find((c) => c.recipe === 'my-sd').label, 'my-sd');
+  const many = Array.from({ length: 9 }, (_, i) => ({ name: `r${i}`, file: `/x/r${i}.json`, model: 'X' }));
+  assert.equal(modelChoices([...many, ...all]).length, 8);
 });
 
 test('say --attach: a reply carries a video, served with byte ranges so it can be played and seeked', async () => {
