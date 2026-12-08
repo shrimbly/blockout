@@ -73,7 +73,7 @@ export function applyTake(list, op, defaults = {}, last = 0) {
     if (op.request != null && t.unsent) { delete t.unsent; if (t.status === 'failed') { t.status = 'pending'; delete t.error; } }
     if (op.status != null) { if (!STATUS.includes(op.status)) throw new Error(`status must be ${STATUS.join(', ')}`); t.status = op.status; if (op.status !== 'failed') delete t.error; }
     if (op.file != null) { t.file = fileName(op.file, 'file'); t.status = 'done'; delete t.error; delete t.unsent; t.doneAt = Number.isFinite(op.at) ? op.at : Date.now(); }
-    if (op.error != null) { t.error = String(op.error).slice(0, 300) || 'failed'; t.status = 'failed'; if (op.unsent) t.unsent = true; }
+    if (op.error != null) { t.error = String(op.error).slice(0, 300) || 'failed'; t.status = 'failed'; if (op.unsent) t.unsent = true; else delete t.unsent; }
     if (op.kept != null) { if (op.kept) t.kept = true; else delete t.kept; }
     if (op.seen != null) { if (op.seen) t.seen = true; else delete t.seen; }
     if (op.request != null) t.request = String(op.request);

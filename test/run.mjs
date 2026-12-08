@@ -956,6 +956,9 @@ test('image mode: the image op keeps the still settings, and takes live outside 
   assert.deepEqual([late[0].status, late[0].unsent], ['failed', true]);
   late = applyTake(late, { op: 'update', id: 'take-1', request: 'p1' }).takes;
   assert.deepEqual([late[0].status, late[0].error, late[0].unsent], ['pending', undefined, undefined]);
+  // an agent's failure after an unsent one stays failed when the delayed request arrives
+  let both = applyTake(applyTake(applyTake([], { op: 'add', prompt: 'e' }).takes, UNSENT).takes, { op: 'update', id: 'take-1', error: 'filtered' }).takes;
+  assert.deepEqual(applyTake(both, { op: 'update', id: 'take-1', request: 'p1' }).takes.map((t) => [t.status, t.error]), [['failed', 'filtered']]);
   // an ordinary failure from the agent is not undone by a request
   let real = applyTake(applyTake([], { op: 'add', prompt: 'e' }).takes, { op: 'update', id: 'take-1', error: 'filtered' }).takes;
   assert.equal(applyTake(real, { op: 'update', id: 'take-1', request: 'p2' }).takes[0].status, 'failed');
