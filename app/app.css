@@ -679,7 +679,10 @@ body.chat-open .imgdock { right: calc(var(--chat-right, 352px) + 12px); }
 .imgd-fail { position: absolute; inset: 0; display: grid; place-items: center; font: 600 13px var(--cc-mono); color: var(--cc-danger); }
 
 /* the image prompt, in the chat panel (prompt.js: Chat | Image switch above the input) */
-.chat-kind-row { display: flex; align-items: center; }
+/* the Chat | Image prompt switch is a tab behind the input: same corners, the input sits over its foot */
+.chat-kind-row { position: relative; z-index: 0; display: flex; align-items: center; padding: 3px 3px 15px; margin-bottom: -18px; border: 1px solid var(--cc-line); border-bottom: 0; border-radius: 12px 12px 0 0; background: var(--cc-surface-sunk); }
+.chat-kind-row .cc-seg { background: transparent; padding: 0; }
+.chat-kind-row:not([hidden]) ~ .chat-input-row, .chat-kind-row:not([hidden]) ~ .chat-image-slot > .imgc { position: relative; z-index: 1; box-shadow: 0 -1px 4px rgba(0, 0, 0, .05); }
 .chat-kind-row[hidden], .chat-image-slot[hidden], .chat-input-row[hidden] { display: none; }
 .chat-kind { width: 100%; }
 .chat-kind > button { flex: 1; justify-content: center; gap: 5px; }

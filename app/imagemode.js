@@ -265,7 +265,8 @@ export function mountImageMode({ viewport, beside, compare, chat }) {
   try { input.value = localStorage.getItem(PROMPT_KEY) || ''; } catch {}
   function autosize() {
     input.style.height = 'auto';
-    input.style.height = `${Math.min(160, input.scrollHeight)}px`;
+    // hidden (chat on Chat, or not in image mode) it has no height to measure: leave it at its natural size
+    if (input.scrollHeight) input.style.height = `${Math.min(160, input.scrollHeight)}px`;
     try { localStorage.setItem(PROMPT_KEY, input.value); } catch {}
     refreshGenerate();
   }

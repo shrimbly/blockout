@@ -156,7 +156,7 @@ export function mountPrompt(root, { viewport, corner, beside, compare }) {
   kindSeg.classList.add('chat-kind');
   const kindRow = h('div.chat-kind-row', { hidden: true }, kindSeg);
   const imageSlot = h('div.chat-image-slot', { hidden: true });
-  const composer = h('div.chat-composer', {}, kindRow, hint, cmdMenu, inputRow, fileInput, imageSlot);
+  const composer = h('div.chat-composer', {}, hint, cmdMenu, kindRow, inputRow, fileInput, imageSlot);
   let kind = 'chat';
   function setKind(k, { focus = false } = {}) {
     if (k === 'image' && !imageSlot.firstChild) k = 'chat';
