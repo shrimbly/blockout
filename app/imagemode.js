@@ -293,16 +293,20 @@ export function mountImageMode({ viewport, beside, compare, chat }) {
         if (!r.ok) throw new Error(r.error);
         ids.push(r.result.id);
       }
-      // the takes are removed only when the server says it did not queue the request; when the answer is lost
-      // the request may be queued, so the takes stay and are marked failed (Try again sends a new request)
+      // the takes are removed only when the server says it did not queue the request. When the answer is lost
+      // the server may still have queued it: it marks each queued take with its request, so ask the server and
+      // leave those takes generating; only takes no request reached are marked failed (Try again resends)
       let res;
       try { res = await store.post('/api/prompt', {
         text: IMAGE_REQUEST + prompt,
         context: { view: 'image', time: +store.state.time.toFixed(3), camera: { ...camera, view: 'image' } },
         image: { takes: ids, frame, refs: refFiles, prompt, model, size, aspect },
       }); } catch (e) {
-        for (const id of ids) store.post('/api/takes', { op: 'update', id, error: 'The request may not have reached your agent', source: 'ui' }).catch(() => {});
-        ids.length = 0;
+        const sent = ids.slice(); ids.length = 0;
+        const now = await fetch('/api/takes').then((r) => r.json()).then((j) => j.takes || []).catch(() => null);
+        const queued = now ? sent.filter((id) => now.find((t) => t.id === id)?.request) : [];
+        if (now && queued.length === sent.length) { toast('Sent. Your agent is on it.', { ms: 3000 }); return; }
+        for (const id of sent) if (!queued.includes(id)) store.post('/api/takes', { op: 'update', id, error: 'The request may not have reached your agent', source: 'ui' }).catch(() => {});
         throw e;
       }
       if (!res.ok) throw new Error(res.error || 'could not send');

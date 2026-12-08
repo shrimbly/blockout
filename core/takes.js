@@ -38,8 +38,10 @@ export function applyTake(list, op, defaults = {}, last = 0) {
     const prompt = String(op.prompt || '').trim();
     if (!prompt) throw new Error('a take needs a prompt');
     const id = op.id ? String(op.id) : nextTakeId(takes, last);
-    if (!/^[a-z0-9][\w-]*$/i.test(id)) throw new Error(`bad take id "${id}"`);
-    if (takes.some((t) => t.id === id) || (takeNum(id) && takeNum(id) <= last)) throw new Error(`take "${id}" ${takes.some((t) => t.id === id) ? 'already exists' : 'was used before'}`);
+    // an explicit id must be a take-N above every number given out so far, so no id is ever used twice
+    if (!/^take-[1-9]\d*$/.test(id)) throw new Error(`bad take id "${id}" (take ids are take-1, take-2 ...)`);
+    if (takes.some((t) => t.id === id)) throw new Error(`take "${id}" already exists`);
+    if (takeNum(id) <= Math.max(last, 0, ...takes.map((t) => takeNum(t.id)))) throw new Error(`take "${id}" was used before`);
     const pick = (v, ok, d) => (ok(v) ? v : d);
     const take = {
       id, prompt,
@@ -58,6 +60,11 @@ export function applyTake(list, op, defaults = {}, last = 0) {
   }
   if (op?.op === 'update') {
     const t = find(takes, op.id);
+    // a done take keeps its image: a late failure or status change (a lost request marked failed, a retry
+    // giving up) can't turn it back; only a new file replaces it
+    if (t.status === 'done' && op.file == null && (op.error != null || op.status != null)) {
+      op = { ...op }; delete op.error; delete op.status;
+    }
     if (op.status != null) { if (!STATUS.includes(op.status)) throw new Error(`status must be ${STATUS.join(', ')}`); t.status = op.status; if (op.status !== 'failed') delete t.error; }
     if (op.file != null) { t.file = fileName(op.file, 'file'); t.status = 'done'; delete t.error; t.doneAt = Number.isFinite(op.at) ? op.at : Date.now(); }
     if (op.error != null) { t.error = String(op.error).slice(0, 300) || 'failed'; t.status = 'failed'; }

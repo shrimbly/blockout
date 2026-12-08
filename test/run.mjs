@@ -934,6 +934,18 @@ test('image mode: the image op keeps the still settings, and takes live outside 
   const gone = applyTake(takes, { op: 'remove', id: 'take-2' }, {}, 2);
   assert.deepEqual([gone.takes.length, gone.last, applyTake(gone.takes, { op: 'add', prompt: 'c' }, {}, gone.last).result.id], [0, 2, 'take-3']);
   assert.throws(() => applyTake(gone.takes, { op: 'add', prompt: 'c', id: 'take-2' }, {}, gone.last), /was used before/); // not by an explicit id either
+  // explicit ids are take-N above every number given out: no name or low number can be reused after a delete
+  assert.throws(() => applyTake(gone.takes, { op: 'add', prompt: 'c', id: 'custom' }, {}, gone.last), /bad take id/);
+  assert.throws(() => applyTake(gone.takes, { op: 'add', prompt: 'c', id: 'take-0' }, {}, gone.last), /bad take id/);
+  assert.throws(() => applyTake(gone.takes, { op: 'add', prompt: 'c', id: 'take-1' }, {}, gone.last), /was used before/);
+  assert.equal(applyTake(gone.takes, { op: 'add', prompt: 'c', id: 'take-5' }, {}, gone.last).last, 5);
+  // a late failure can't turn a done take back: only a new file replaces its image
+  let done = applyTake([], { op: 'add', prompt: 'd' }).takes;
+  done = applyTake(done, { op: 'update', id: 'take-1', file: 'take-1-a.png' }).takes;
+  done = applyTake(done, { op: 'update', id: 'take-1', error: 'The request may not have reached your agent', kept: true }).takes;
+  assert.deepEqual([done[0].status, done[0].file, done[0].error, done[0].kept], ['done', 'take-1-a.png', undefined, true]);
+  assert.equal(applyTake(done, { op: 'update', id: 'take-1', status: 'pending' }).takes[0].status, 'done');
+  assert.equal(applyTake(done, { op: 'update', id: 'take-1', file: 'take-1-b.png' }).takes[0].file, 'take-1-b.png');
 });
 
 test('image mode over HTTP: Generate opens takes, the agent fills them, and pending takes hold the session', async () => {
@@ -978,12 +990,17 @@ test('image mode over HTTP: Generate opens takes, the agent fills them, and pend
     await post('/api/undo', {});
     assert.equal((await (await fetch(`${base}/api/takes`)).json()).takes.length, 2);
     assert.equal(JSON.parse(fs.readFileSync(path.join(dir, 'images', 'takes.json'), 'utf8')).last, 2);
-    // a deleted take's id is refused when given explicitly
+    // an existing take's id is refused when given explicitly
     assert.equal((await post('/api/takes', { op: 'add', prompt: 'x', id: 'take-1', source: 'ui' })).ok, false);
     assert.match(cli('take', 'take-1', '--keep'), /kept/);
     assert.match(cli('takes'), /take-1 ★/);
+    // a done take stays done when a late failure arrives
+    assert.equal((await post('/api/takes', { op: 'update', id: 'take-1', error: 'late', source: 'ui' })).ok, true);
+    assert.equal((await (await fetch(`${base}/api/takes`)).json()).takes[0].status, 'done');
     cli('take', 'take-2', '--rm');
     assert.deepEqual(JSON.parse(cli('takes', '--json')).takes.map((t) => t.id), ['take-1']);
+    // after the delete, its id (or any made-up one) can't be given to a new take
+    for (const id of ['take-2', 'custom', 'take-0']) assert.equal((await post('/api/takes', { op: 'add', prompt: 'x', id, source: 'ui' })).ok, false, id);
   } finally { srv.kill(); }
 });
 
