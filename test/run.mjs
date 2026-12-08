@@ -938,7 +938,8 @@ test('image mode: the image op keeps the still settings, and takes live outside 
   assert.throws(() => applyTake(gone.takes, { op: 'add', prompt: 'c', id: 'custom' }, {}, gone.last), /bad take id/);
   assert.throws(() => applyTake(gone.takes, { op: 'add', prompt: 'c', id: 'take-0' }, {}, gone.last), /bad take id/);
   assert.throws(() => applyTake(gone.takes, { op: 'add', prompt: 'c', id: 'take-1' }, {}, gone.last), /was used before/);
-  assert.equal(applyTake(gone.takes, { op: 'add', prompt: 'c', id: 'take-5' }, {}, gone.last).last, 5);
+  assert.equal(applyTake(gone.takes, { op: 'add', prompt: 'c', id: 'take-3' }, {}, gone.last).last, 3);
+  assert.throws(() => applyTake(gone.takes, { op: 'add', prompt: 'c', id: 'take-999999' }, {}, gone.last), /skips ahead: the next take is take-3/); // can't jump to the limit
   assert.throws(() => applyTake(gone.takes, { op: 'add', prompt: 'c', id: 'take-9007199254740992' }, {}, gone.last), /bad take id/); // a number that would stall the counter
   // a late failure can't turn a done take back: only a new file replaces its image
   let done = applyTake([], { op: 'add', prompt: 'd' }).takes;

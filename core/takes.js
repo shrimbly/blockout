@@ -38,10 +38,12 @@ export function applyTake(list, op, defaults = {}, last = 0) {
     const prompt = String(op.prompt || '').trim();
     if (!prompt) throw new Error('a take needs a prompt');
     const id = op.id ? String(op.id) : nextTakeId(takes, last);
-    // an explicit id must be a take-N above every number given out so far, so no id is ever used twice
+    // an explicit id must be the next one (take-N one above every number given out), so no id is ever used
+    // twice and none can jump the counter ahead
     if (!/^take-[1-9]\d{0,5}$/.test(id)) throw new Error(`bad take id "${id}" (take ids are take-1 to take-999999)`);
     if (takes.some((t) => t.id === id)) throw new Error(`take "${id}" already exists`);
     if (takeNum(id) <= Math.max(last, 0, ...takes.map((t) => takeNum(t.id)))) throw new Error(`take "${id}" was used before`);
+    if (id !== nextTakeId(takes, last)) throw new Error(`take "${id}" skips ahead: the next take is ${nextTakeId(takes, last)}`);
     const pick = (v, ok, d) => (ok(v) ? v : d);
     const take = {
       id, prompt,
