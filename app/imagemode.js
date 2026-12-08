@@ -240,11 +240,16 @@ export function mountImageMode({ viewport, beside, compare, chat }) {
       r.pending = false; renderRefs();
     }
   }
+  // take references out, releasing an upload's local preview (blob:) once nothing shows it
+  function dropRefs(gone) {
+    for (const r of refs) if (gone(r) && r.preview.startsWith('blob:')) URL.revokeObjectURL(r.preview);
+    refs = refs.filter((r) => !gone(r)); renderRefs();
+  }
   const inPrompt = (t) => refs.some((r) => r.file === t.file);
   // a take or capture from the dock, into the image prompt (or out again); the first image sets the layout
   function togglePrompt(t, { show = true } = {}) {
     if (t.status !== 'done') return;
-    if (inPrompt(t)) { refs = refs.filter((r) => r.file !== t.file); renderRefs(); renderTakes(); return; }
+    if (inPrompt(t)) { dropRefs((r) => r.file === t.file); renderTakes(); return; }
     if (refs.length >= REF_MAX) { toast(`The image prompt holds ${REF_MAX} images. Remove one first.`, { ms: 2600 }); return; }
     refs.push({ id: t.file, preview: `/images/${t.file}`, file: t.file, camera: t.camera, aspect: t.aspect, pending: false });
     renderRefs(); renderTakes();
@@ -253,7 +258,7 @@ export function mountImageMode({ viewport, beside, compare, chat }) {
   function renderRefs() {
     refsEl.replaceChildren(...refs.map((r) => h(`span.imgc-ref${r.pending ? '.is-pending' : ''}${r.error ? '.is-error' : ''}`, { title: r.error ? `Upload failed: ${r.error}` : 'Reference image' },
       h('img', { src: r.preview, alt: '' }), r.pending ? h('span.cc-spin') : null,
-      h('button.imgc-ref-x', { type: 'button', 'aria-label': 'Remove image', title: 'Remove', onClick: () => { refs = refs.filter((x) => x !== r); renderRefs(); renderTakes(); } }, icon('close')))));
+      h('button.imgc-ref-x', { type: 'button', 'aria-label': 'Remove image', title: 'Remove', onClick: () => { dropRefs((x) => x === r); renderTakes(); } }, icon('close')))));
     refsEl.firstChild?.setAttribute('title', 'Sets the layout of the image');
     addRefBtn.hidden = refs.length >= REF_MAX;
     refreshGenerate();
@@ -342,6 +347,7 @@ export function mountImageMode({ viewport, beside, compare, chat }) {
     try {
       settleStill();
       await viewport.loaded();
+      if (!isImage()) return; // left image mode while a model loaded: the free camera is the video one again
       const s = settings(), [a, b] = aspectOf(s.aspect), long = CAPTURE_LONG[s.size] || 2048;
       const w = a >= b ? long : Math.round(long * a / b), hh = a >= b ? Math.round(long * b / a) : long;
       const camera = viewport.freePose();
