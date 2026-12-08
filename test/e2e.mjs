@@ -1296,6 +1296,10 @@ try {
   await page.waitForTimeout(700);
   const im = await page.evaluate(() => ({ mode: window.canvas.store.state.mode, tl: getComputedStyle(document.getElementById('timeline')).display, dock: !document.getElementById('imagedock').hidden, f: window.canvas.viewport.shotFrame }));
   ok(im.mode === 'image' && im.tl === 'none' && im.dock && im.f && Math.abs(im.f.w / im.f.h - 16 / 9) < 0.02, 'I switches to image mode: the timeline goes, the dock shows, the frame is 16:9');
+  ok(await page.isVisible('.chat-kind-row') && await page.isVisible('.chat-image-slot .imgc-input') && await page.isHidden('.chat-input-row'), 'the chat input becomes the image prompt, with a Chat | Image switch');
+  await page.click('.chat-kind button[data-value="chat"]');
+  ok(await page.isVisible('.chat-input-row') && await page.isHidden('.chat-image-slot'), 'the switch goes back to the normal chat');
+  await page.click('.chat-kind button[data-value="image"]');
   const dockTop = (await rect('#imagedock')).y;
   ok(im.f.y + im.f.h < dockTop, 'the frame stays above the image dock');
   await page.click('.imgd-aspect'); await page.click('.imgm-item:has-text("4:5")'); await page.waitForTimeout(700);
@@ -1316,6 +1320,7 @@ try {
   await page.keyboard.press('i');
   await page.waitForTimeout(700);
   ok(await page.evaluate(() => window.canvas.store.state.mode === 'video' && getComputedStyle(document.getElementById('timeline')).display !== 'none' && document.getElementById('imagedock').hidden), 'I again brings the timeline back');
+  ok(await page.isHidden('.chat-kind-row') && await page.isVisible('.chat-input-row'), 'and the chat input is the chat again');
   ok(errors.length === 0, `no page errors${errors.length ? `: ${errors.join(' | ')}` : ''}`);
 } finally {
   await browser.close();

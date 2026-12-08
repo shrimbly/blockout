@@ -22,19 +22,18 @@ const renderer = createRenderer(viewport);
 const timeline = mountTimeline($('timeline'), { viewport, exporter: renderer });
 const beside = mountBeside($('stage'));
 const compare = mountCompare(document.body);
-// image mode: frame a still and generate images; its switch sits first in the timeline bar
-const imageMode = mountImageMode({ viewport, beside, compare });
-{
-  const bar = $('timeline').querySelector('.tl-bar');
-  bar.prepend(imageMode.barSeg, h('span.cc-divider'));
-}
-viewport.onLayout = (v) => { beside.place(v.besideRect, v.switchAt); compare.place(); imageMode.onLayout(); };
+let imageMode = null;
+viewport.onLayout = (v) => { beside.place(v.besideRect, v.switchAt); compare.place(); imageMode?.onLayout(); };
 // an upscale and its original: switch between the wipe and the video beside the shot
 // both follow the timeline, so switching keeps the moment and the play state
 beside.onWipe = (f) => { beside.hide(); compare.show({ before: f.compare, after: f }); };
 compare.onBeside = (f) => { compare.hide(); beside.show(f); };
 viewport.layout();
 const prompt = mountPrompt($('prompt'), { viewport, corner: $('corner'), beside, compare });
+// image mode: frame a still and generate images. Its switch sits first in the timeline bar; its prompt is the
+// chat's input on Image, its takes are in the dock under the frame.
+imageMode = mountImageMode({ viewport, beside, compare, chat: prompt });
+$('timeline').querySelector('.tl-bar').prepend(imageMode.barSeg, h('span.cc-divider'));
 // the chat panel's left edge drags it wider or narrower; the top-right menu and the shot frame follow it
 {
   const el = $('prompt'), root = document.documentElement;

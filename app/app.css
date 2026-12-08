@@ -643,7 +643,7 @@ body.mode-image #hud .sel-box { display: none; }
 .mode-seg button { gap: 4px; }
 .tl-bar > .mode-seg + .cc-divider { margin-left: 2px; }
 
-.imgdock { position: fixed; left: 12px; right: 12px; bottom: 12px; z-index: 10; max-width: 1080px; margin: 0 auto; padding: 8px; display: flex; flex-direction: column; gap: 8px; }
+.imgdock { position: fixed; left: 12px; right: 12px; bottom: 12px; z-index: 10; max-width: 1080px; margin: 0 auto; padding: 8px; display: flex; flex-direction: column; gap: 6px; }
 body.chat-open .imgdock { right: calc(var(--chat-right, 352px) + 12px); }
 .imgdock[hidden], .imgdock [hidden], .take-view [hidden], .imgm [hidden] { display: none !important; }
 .imgd-row { display: flex; align-items: center; gap: 4px; min-width: 0; }
@@ -659,13 +659,13 @@ body.chat-open .imgdock { right: calc(var(--chat-right, 352px) + 12px); }
 .imgd-filter svg { width: 10px !important; height: 10px !important; }
 
 /* takes */
-.imgd-takes { height: 56px; gap: 8px; border-top: 1px solid var(--cc-line); border-bottom: 1px solid var(--cc-line); padding: 6px 0; margin: 0 -8px; padding-left: 8px; padding-right: 8px; }
-.imgd-strip { flex: 1 1 auto; min-width: 0; height: 44px; display: flex; align-items: center; gap: 6px; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; scroll-behavior: smooth; }
+.imgd-takes { height: 60px; gap: 8px; border-top: 1px solid var(--cc-line); margin: 0 -8px -8px; padding: 6px 8px 8px; }
+.imgd-strip { flex: 1 1 auto; min-width: 0; height: 50px; display: flex; align-items: center; gap: 6px; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; scroll-behavior: smooth; }
 .imgd-strip::-webkit-scrollbar { display: none; }
 .imgd-strip:empty { display: none; }
 .imgd-empty { flex: 1 1 auto; color: var(--cc-text-faint); font-size: var(--cc-size); }
 .imgd-empty[hidden] { display: none; }
-.imgd-take { position: relative; flex: none; height: 42px; padding: 0; border: 1px solid var(--cc-line); border-radius: 4px; overflow: hidden; background: var(--cc-surface-sunk); cursor: pointer;
+.imgd-take { position: relative; flex: none; height: 46px; padding: 0; border: 1px solid var(--cc-line); border-radius: 4px; overflow: hidden; background: var(--cc-surface-sunk); cursor: pointer;
   transition: transform var(--cc-dur) var(--cc-ease), box-shadow var(--cc-dur) var(--cc-ease); animation: cc-in 220ms var(--cc-ease); }
 .imgd-take:hover { transform: translateY(-1px); }
 .imgd-take img { display: block; width: 100%; height: 100%; object-fit: cover; }
@@ -681,35 +681,42 @@ body.chat-open .imgdock { right: calc(var(--chat-right, 352px) + 12px); }
 .imgd-star { position: absolute; left: 3px; top: 3px; width: 12px; height: 12px; display: grid; place-items: center; border-radius: 50%; background: var(--cc-surface-solid); color: var(--cc-accent); }
 .imgd-star svg { width: 8px; height: 8px; }
 
-/* composer */
-.imgd-compose { display: flex; align-items: flex-end; gap: 6px; min-width: 0; }
-.imgd-compose.is-drop { outline: 1.5px dashed var(--cc-line-strong); outline-offset: 3px; border-radius: var(--cc-radius); }
-.imgc-frame { position: relative; flex: none; height: 32px; border-radius: 4px; overflow: hidden; box-shadow: 0 0 0 1px var(--cc-line-strong); background: var(--cc-surface-sunk); }
-.imgc-frame-img { display: block; height: 32px; width: auto; }
-.imgc-lock { position: absolute; right: 2px; bottom: 2px; width: 12px; height: 12px; display: grid; place-items: center; border-radius: 3px; background: var(--cc-surface-solid); color: var(--cc-text-dim); }
+/* the image prompt, in the chat panel (prompt.js: Chat | Image switch above the input) */
+.chat-kind-row { display: flex; align-items: center; }
+.chat-kind-row[hidden], .chat-image-slot[hidden], .chat-input-row[hidden] { display: none; }
+.chat-kind { width: 100%; }
+.chat-kind > button { flex: 1; justify-content: center; gap: 5px; }
+.chat-kind svg { width: 12px; height: 12px; }
+.imgc { display: flex; flex-direction: column; gap: 4px; padding: 6px 6px 6px 8px; border: 1px solid var(--cc-line); border-radius: 12px; background: var(--cc-surface-solid); transition: border-color var(--cc-dur); }
+.imgc:focus-within { border-color: var(--cc-line-strong); }
+.imgc.is-drop { border-color: var(--cc-accent); box-shadow: 0 0 0 3px var(--cc-accent-soft); }
+.imgc-refs-row { display: flex; align-items: center; gap: 6px; padding-top: 2px; min-width: 0; }
+.imgc-frame-note { font-size: var(--cc-size-sm); color: var(--cc-text-faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.imgc-frame { position: relative; flex: none; height: 40px; border-radius: 5px; overflow: hidden; box-shadow: 0 0 0 1px var(--cc-line-strong); background: var(--cc-surface-sunk); }
+.imgc-frame-img { display: block; height: 40px; width: auto; }
+.imgc-lock { position: absolute; right: 2px; bottom: 2px; width: 13px; height: 13px; display: grid; place-items: center; border-radius: 3px; background: var(--cc-surface-solid); color: var(--cc-text-dim); }
 .imgc-lock svg { width: 8px; height: 8px; }
-.imgc-refs { display: flex; gap: 4px; flex: none; }
+.imgc-refs { display: flex; gap: 6px; flex: none; }
 .imgc-refs:empty { display: none; }
-.imgc-ref { position: relative; width: 32px; height: 32px; border-radius: 4px; overflow: hidden; box-shadow: 0 0 0 1px var(--cc-line); }
+.imgc-ref { position: relative; width: 40px; height: 40px; border-radius: 5px; overflow: hidden; box-shadow: 0 0 0 1px var(--cc-line); }
 .imgc-ref img { width: 100%; height: 100%; object-fit: cover; display: block; }
 .imgc-ref.is-pending img { opacity: .4; }
 .imgc-ref .cc-spin { position: absolute; left: 50%; top: 50%; margin: -5px 0 0 -5px; }
 .imgc-ref.is-error { box-shadow: 0 0 0 1.5px var(--cc-danger); }
-.imgc-ref-x { position: absolute; top: 1px; right: 1px; width: 14px; height: 14px; padding: 0; border: 0; border-radius: 50%; display: grid; place-items: center; background: var(--cc-surface-solid); color: var(--cc-text); opacity: 0; cursor: pointer; transition: opacity var(--cc-dur); }
+.imgc-ref-x { position: absolute; top: 2px; right: 2px; width: 14px; height: 14px; padding: 0; border: 0; border-radius: 50%; display: grid; place-items: center; background: var(--cc-surface-solid); color: var(--cc-text); opacity: 0; cursor: pointer; transition: opacity var(--cc-dur); }
 .imgc-ref-x svg { width: 8px; height: 8px; }
 .imgc-ref:hover .imgc-ref-x, .imgc-ref-x:focus-visible { opacity: 1; }
-.imgc-add { flex: none; align-self: center; }
-.imgc-add[hidden] { display: none; }
-.imgc-input { flex: 1 1 auto; min-width: 120px; min-height: 32px; max-height: 54px; resize: none; padding: 8px 10px; border: 1px solid var(--cc-line); border-radius: var(--cc-radius); background: var(--cc-surface-solid); color: var(--cc-text);
-  font: var(--cc-size)/1.35 var(--cc-font); font-variation-settings: var(--cc-round); outline: none; transition: border-color var(--cc-dur); }
-.imgc-input:focus { border-color: var(--cc-line-strong); }
-.imgc-input::placeholder { color: var(--cc-text-faint); }
-.imgc-chip { flex: none; height: 32px; gap: 4px; padding: 0 8px; }
+.imgc-add { flex: none; width: 40px; height: 40px; border: 1px dashed var(--cc-line-strong); border-radius: 5px; background: transparent; color: var(--cc-text-dim); }
+.imgc-add:hover { color: var(--cc-text); border-color: var(--cc-text-faint); }
+.imgc-add[hidden], .imgc-refs:not(:empty) ~ .imgc-frame-note { display: none; }
+.imgc .imgc-input { width: 100%; flex: none; overflow-y: hidden; padding: 5px 0; }
+.imgc-foot { display: flex; align-items: center; gap: 4px; }
+.imgc-chip { flex: none; height: 26px; gap: 4px; padding: 0 8px; border-radius: 13px; background: var(--cc-surface-sunk); border-color: transparent; }
 .imgc-chip svg { width: 10px; height: 10px; opacity: .6; }
 .imgc-dim { color: var(--cc-text-faint); }
-.imgc-go { flex: none; height: 32px; padding: 0 10px 0 12px; gap: 6px; }
-.imgc-go:disabled { opacity: .45; cursor: default; }
-.imgc-enter { font-family: var(--cc-mono); font-size: 9px; opacity: .6; margin-left: 2px; }
+.imgc-go { flex: none; height: 28px; padding: 0 12px 0 10px; gap: 6px; border-radius: 14px; }
+.imgc-go:disabled { opacity: 1; background: var(--cc-surface-sunk); color: var(--cc-text-faint); border-color: transparent; cursor: default; }
+.imgc-enter { display: none; }
 
 /* menus: same look as the Export menu, opening upward from the dock */
 .imgm { position: fixed; z-index: 25; min-width: 160px; padding: 4px; display: flex; flex-direction: column; gap: 2px;

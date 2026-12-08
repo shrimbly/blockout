@@ -2,7 +2,7 @@
 // picks them up with `canvas wait` (or the Claude Code Stop hook) and answers with `canvas say`.
 // The panel docks on the right; the sidebar toggle in the top-right menu opens and closes it.
 
-import { h, icon, button } from './ui/kit.js';
+import { h, icon, button, segmented } from './ui/kit.js';
 import { describe, IMAGE_MODELS } from '/core/doc.js';
 import { store } from './store.js';
 import { askCard } from './ask.js';
@@ -148,7 +148,36 @@ export function mountPrompt(root, { viewport, corner, beside, compare }) {
   }
   // A note above the composer when a button elsewhere started a request here (store.emit('compose', { text, hint })).
   const hint = h('div.chat-hint', { hidden: true, role: 'note' });
-  const composer = h('div.chat-composer', {}, hint, cmdMenu, h('div.chat-input-row', {}, h('div.chat-input-col', {}, tray, modeChip, input), attachBtn, send), fileInput);
+  const inputRow = h('div.chat-input-row', {}, h('div.chat-input-col', {}, tray, modeChip, input), attachBtn, send);
+  // In image mode the composer has two kinds: Chat (talk to the agent as usual) and Image (the image prompt,
+  // mounted here by imagemode.js). One chat, one place to type; the switch sits above the input.
+  const kindSeg = segmented({ options: [{ value: 'chat', icon: 'chat', label: 'Chat', title: 'Talk to your agent' }, { value: 'image', icon: 'image', label: 'Image prompt', title: 'Describe the image to generate from the frame' }],
+    value: 'chat', onChange: (v) => setKind(v, { focus: true }) });
+  kindSeg.classList.add('chat-kind');
+  const kindRow = h('div.chat-kind-row', { hidden: true }, kindSeg);
+  const imageSlot = h('div.chat-image-slot', { hidden: true });
+  const composer = h('div.chat-composer', {}, kindRow, hint, cmdMenu, inputRow, fileInput, imageSlot);
+  let kind = 'chat';
+  function setKind(k, { focus = false } = {}) {
+    if (k === 'image' && !imageSlot.firstChild) k = 'chat';
+    const changed = k !== kind;
+    kind = k; kindSeg.value = k;
+    imageSlot.hidden = k !== 'image';
+    inputRow.hidden = k === 'image';
+    if (k === 'image') { cmdMenu.hidden = true; hint.hidden = true; }
+    const shown = k === 'image' ? imageSlot : inputRow;
+    if (changed && !matchMedia('(prefers-reduced-motion: reduce)').matches) shown.animate([{ opacity: 0, transform: 'translateY(4px)' }, { opacity: 1, transform: 'none' }], { duration: 160, easing: 'cubic-bezier(0.2, 0, 0, 1)' });
+    if (focus) (k === 'image' ? imageSlot.querySelector('textarea') : input)?.focus();
+    store.emit('composer', k);
+  }
+  // the switch shows only in image mode, which opens on the image prompt; leaving it goes back to chat
+  store.on('state', (c) => {
+    if (!c.mode) return;
+    const image = store.state.mode === 'image';
+    kindRow.hidden = !image;
+    setKind(image ? 'image' : 'chat');
+    if (image && !open) setOpen(true, { remember: false });
+  });
 
   // Past chats: "New chat" archives the conversation on the server; this view lists them and reads one back.
   const past = h('div.chat-past', { hidden: true });
@@ -297,6 +326,7 @@ export function mountPrompt(root, { viewport, corner, beside, compare }) {
   // what to add. Nothing is sent until they press send.
   store.on('compose', ({ text = '', hint: note = '' } = {}) => {
     if (!open) setOpen(true);
+    setKind('chat');
     if (view !== 'current') showCurrent();
     if (!input.value.startsWith(text.trim())) input.value = text + input.value;
     hint.textContent = note; hint.hidden = !note;
@@ -593,5 +623,9 @@ export function mountPrompt(root, { viewport, corner, beside, compare }) {
   refresh();
   setOpen(open);
 
-  return { focus: () => { if (!open) setOpen(true); input.focus(); }, input, setOpen, toggleBtn };
+  return { focus: () => { if (!open) setOpen(true); (kind === 'image' ? imageSlot.querySelector('textarea') : input).focus(); }, input, setOpen, toggleBtn,
+    /** image mode's prompt: shown in place of the chat input while the composer is on Image */
+    setImageComposer: (el) => { imageSlot.replaceChildren(el); if (store.state.mode === 'image') setKind('image'); },
+    showImage: () => { if (!open) setOpen(true); setKind('image', { focus: true }); },
+    get kind() { return kind; } };
 }

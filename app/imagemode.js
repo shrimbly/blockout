@@ -27,7 +27,7 @@ const ago = (at) => {
 const clock = (ms) => { const s = Math.max(0, Math.floor(ms / 1000)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
 const takeNo = (t) => +(/^take-(\d+)$/.exec(t.id)?.[1] || 0) || t.id;
 
-export function mountImageMode({ viewport, beside, compare }) {
+export function mountImageMode({ viewport, beside, compare, chat }) {
   const isImage = () => store.state.mode === 'image';
   const settings = () => imageOf(store.doc || {});
   const setImage = (patch, amend = false) => store.op({ op: 'image', ...patch }, 'image settings', { amend }).catch(() => {});
@@ -71,7 +71,7 @@ export function mountImageMode({ viewport, beside, compare }) {
 
   // ---------- takes ----------
   const strip = h('div.imgd-strip', { role: 'list' });
-  const stripEmpty = h('div.imgd-empty', {}, 'Your takes show here as they arrive. Each one is saved with the scene.');
+  const stripEmpty = h('div.imgd-empty', {}, 'Write the image prompt in the chat and press Generate. Takes show here as they arrive, saved with the scene.');
   const takesRow = h('div.imgd-row.imgd-takes', {}, strip, stripEmpty);
 
   // ---------- prompt ----------
@@ -81,16 +81,22 @@ export function mountImageMode({ viewport, beside, compare }) {
   const refInput = h('input', { type: 'file', accept: 'image/png,image/jpeg,image/webp', multiple: true, hidden: true });
   const addRefBtn = button({ icon: 'plus', kind: 'ghost', title: `Add a reference image (up to ${REF_MAX}): a face, a place, a look` });
   addRefBtn.classList.add('imgc-add');
-  const input = h('textarea.imgc-input', { rows: 1, placeholder: 'Describe the image. The frame sets the layout: say the look, the light, who is in it.', spellcheck: true });
+  const input = h('textarea.chat-input.imgc-input', { rows: 1, placeholder: 'Describe the image: the look, the light, who is in it…', spellcheck: true, 'aria-label': 'Image prompt' });
   const modelLabel = h('span.cc-btn__label');
   const modelBtn = h('button.cc-btn.imgc-chip', { type: 'button', title: 'Image model and size', onClick: () => toggleMenu(modelMenu, modelBtn) }, modelLabel, icon('chevronDown'));
   const countLabel = h('span.cc-mono');
   const countBtn = h('button.cc-btn.imgc-chip', { type: 'button', title: 'Takes per Generate. Each take costs credits', onClick: () => toggleMenu(countMenu, countBtn) }, countLabel, icon('chevronDown'));
   const genLabel = h('span.cc-btn__label', {}, 'Generate');
   const genBtn = h('button.cc-btn.cc-btn--primary.imgc-go', { type: 'button', onClick: () => generate() }, icon('aperture'), genLabel, h('span.imgc-enter', {}, '⏎'));
-  const composer = h('div.imgd-compose', {}, frameChip, refsEl, addRefBtn, refInput, input, modelBtn, countBtn, genBtn);
+  // the image prompt lives in the chat panel, in place of the chat input while the composer is on Image
+  // (prompt.js: Chat | Image switch). The frame and the references sit on top, settings and Generate below.
+  const composer = h('div.imgc', {},
+    h('div.imgc-refs-row', {}, frameChip, refsEl, addRefBtn, h('span.imgc-frame-note', {}, 'The frame sets the layout'), refInput),
+    input,
+    h('div.imgc-foot', {}, modelBtn, countBtn, h('span.cc-spacer'), genBtn));
+  chat?.setImageComposer(composer);
 
-  const dock = h('div.cc-panel.imgdock', { id: 'imagedock', hidden: true, role: 'region', 'aria-label': 'Image mode' }, camRow, takesRow, composer);
+  const dock = h('div.cc-panel.imgdock', { id: 'imagedock', hidden: true, role: 'region', 'aria-label': 'Image mode' }, camRow, takesRow);
   document.body.append(dock);
 
   // ---------- menus (they open upward from the dock) ----------
@@ -226,14 +232,14 @@ export function mountImageMode({ viewport, beside, compare }) {
   refInput.addEventListener('change', () => { addRefs(refInput.files); refInput.value = ''; });
   composer.addEventListener('dragover', (e) => { if ([...(e.dataTransfer?.types || [])].includes('Files')) { e.preventDefault(); composer.classList.add('is-drop'); } });
   composer.addEventListener('dragleave', (e) => { if (!composer.contains(e.relatedTarget)) composer.classList.remove('is-drop'); });
-  composer.addEventListener('drop', (e) => { e.preventDefault(); composer.classList.remove('is-drop'); if (e.dataTransfer?.files?.length) addRefs(e.dataTransfer.files); });
+  composer.addEventListener('drop', (e) => { e.preventDefault(); e.stopPropagation(); composer.classList.remove('is-drop'); if (e.dataTransfer?.files?.length) addRefs(e.dataTransfer.files); });
   input.addEventListener('paste', (e) => { const fs = [...(e.clipboardData?.files || [])].filter((f) => f.type.startsWith('image/')); if (fs.length) { e.preventDefault(); addRefs(fs); } });
 
   // ---------- prompt field ----------
   try { input.value = localStorage.getItem(PROMPT_KEY) || ''; } catch {}
   function autosize() {
     input.style.height = 'auto';
-    input.style.height = `${Math.min(54, input.scrollHeight)}px`;
+    input.style.height = `${Math.min(160, input.scrollHeight)}px`;
     try { localStorage.setItem(PROMPT_KEY, input.value); } catch {}
     refreshGenerate();
   }
@@ -298,11 +304,11 @@ export function mountImageMode({ viewport, beside, compare }) {
     filterSeg.querySelector('[data-value="kept"] .cc-seg__label').textContent = `Kept ${kept || ''}`.trim();
     filterSeg.hidden = !all.length;
     stripEmpty.hidden = !!list.length;
-    stripEmpty.textContent = filterSeg.value === 'kept' && all.length ? 'No kept takes yet. Open a take and press Keep.' : 'Your takes show here as they arrive. Each one is saved with the scene.';
+    stripEmpty.textContent = filterSeg.value === 'kept' && all.length ? 'No kept takes yet. Open a take and press Keep.' : 'Write the image prompt in the chat and press Generate. Takes show here as they arrive, saved with the scene.';
     const atEnd = strip.scrollLeft + strip.clientWidth >= strip.scrollWidth - 8;
     strip.replaceChildren(...list.map((t) => {
       const [a, b] = aspectOf(t.aspect);
-      const w = Math.round(Math.max(28, Math.min(96, 48 * a / b)));
+      const w = Math.round(Math.max(30, Math.min(104, 48 * a / b)));
       const cls = `${t.id === openId ? '.is-open' : ''}${t.status === 'pending' ? '.is-pending' : ''}${t.status === 'failed' ? '.is-failed' : ''}${t.status === 'done' && !t.seen ? '.is-new' : ''}`;
       const el = h(`button.imgd-take${cls}`, { type: 'button', role: 'listitem', style: { width: `${w}px` }, title: `Take ${takeNo(t)}: ${t.prompt}`, onClick: () => openTake(t.id === openId ? null : t.id) },
         t.status === 'done' ? h('img', { src: `/images/${t.file}`, alt: `Take ${takeNo(t)}`, loading: 'lazy', draggable: false })
@@ -468,7 +474,7 @@ export function mountImageMode({ viewport, beside, compare }) {
     openTake(null);
     input.value = t.prompt; autosize();
     if (t.file) addRefFile(t.file);
-    input.focus();
+    chat?.showImage();
   }
   const retry = (t) => generate({ prompt: t.prompt, camera: t.camera, frame: t.frame, refFiles: t.refs || [], aspect: t.aspect, model: t.model, size: t.size, count: 1 });
   function stepTake(d) {
