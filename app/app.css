@@ -828,7 +828,6 @@ body.chat-open .imgdock { right: calc(var(--chat-right, 352px) + 12px); }
 body.is-morphing :is(#timeline, .imgdock) { background: transparent; border-color: transparent; box-shadow: none; backdrop-filter: none; -webkit-backdrop-filter: none; }
 body.is-morphing :is(#timeline, .imgdock) { z-index: 10; }
 body.is-morphing #timeline :is(.tl-track, .tl-lanes, .tl-shots, .tl-body) { pointer-events: none; }
-.mode-xfade { position: absolute; inset: 0; width: 100%; height: 100%; z-index: 1; pointer-events: none; }
 
 /* Capture: save the frame as it is to the takes */
 .imgd-capture { margin-left: 6px; }

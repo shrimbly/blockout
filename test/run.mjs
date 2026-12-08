@@ -874,12 +874,18 @@ test('render recipes: slots are found by node type, a fill never touches the rec
   assert.throws(() => findSlots({ nodes: [], links: [] }), /Export \(API\)/);
   assert.throws(() => fillRecipe({ a: { class_type: 'SaveVideo', inputs: { filename_prefix: 'x' } } }, { video: 'v.mp4' }), /no video slot/);
   assert.deepEqual(listRecipes(BUILTIN).map((x) => [x.name, x.images, !!x.notes]),
-    [['image-nano-banana-pro', 1, true], ['seedance-2.5-reference', 2, true], ['upscale-seedvr2-7b', 0, true], ['upscale-seedvr2-core', 0, true]]);
+    [['image-nano-banana-3', 1, true], ['image-nano-banana-pro', 1, true], ['seedance-2.5-reference', 2, true], ['upscale-seedvr2-7b', 0, true], ['upscale-seedvr2-core', 0, true]]);
   // image mode's recipe: the frame, the prompt, aspect, size and seed are all slots fill can set
   const still = fillRecipe(JSON.parse(fs.readFileSync(path.join(BUILTIN, 'image-nano-banana-pro.json'), 'utf8')),
     { images: ['frame.png'], prompt: 'A finished photo', ratio: '4:5', resolution: '4K', seed: 7 });
   assert.deepEqual([still.workflow['1'].inputs.image, still.workflow['2'].inputs.prompt, still.workflow['2'].inputs.aspect_ratio, still.workflow['2'].inputs.resolution, still.workflow['2'].inputs.seed, still.warnings],
     ['frame.png', 'A finished photo', '4:5', '4K', 7, []]);
+  // Nano Banana 3 (GeminiNanoBanana3): numbered image slots and a dotted ratio; references get their own slots
+  const nb3 = fillRecipe(JSON.parse(fs.readFileSync(path.join(BUILTIN, 'image-nano-banana-3.json'), 'utf8')),
+    { images: ['frame.png', 'face.png'], prompt: 'A finished photo', ratio: '4:5', resolution: '4K', seed: 7 });
+  const n2 = nb3.workflow['2'].inputs;
+  assert.deepEqual([nb3.workflow['1'].inputs.image, n2.prompt, n2['resolution.aspect_ratio'], n2.resolution, n2.seed, !!n2['images.image_2'], nb3.warnings],
+    ['frame.png', 'A finished photo', '4:5', '4K', 7, true, []]);
   // a prompt-only request (--image none): the image node and its link to the model come out, no placeholder left
   const bare = fillRecipe(JSON.parse(fs.readFileSync(path.join(BUILTIN, 'image-nano-banana-pro.json'), 'utf8')), { images: [], prompt: 'A cat', seed: 1 });
   assert.ok(!bare.workflow['1'] && !JSON.stringify(bare.workflow).includes('REPLACE'));

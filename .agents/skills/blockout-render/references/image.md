@@ -31,7 +31,9 @@ its `REPLACE-…` placeholder stays wired to the model). Settings are the image 
 
 ## Steps
 
-1. **Recipe by model.** `nano-banana-pro` and `nano-banana-2`: the built-in `image-nano-banana-pro` recipe
+1. **Recipe by model.** `nano-banana-3`: the built-in `image-nano-banana-3` recipe (node `GeminiNanoBanana3`,
+   ComfyUI 0.47.5+; read its notes: images are numbered slots, the ratio is `resolution.aspect_ratio`).
+   `nano-banana-pro` and `nano-banana-2`: the built-in `image-nano-banana-pro` recipe
    (nano-banana-2 sets the node's `model` to `Nano Banana 2 (Gemini 3.1 Flash Image)`: `--set 2.model=…`).
    `seedream-5.5`: no built-in recipe yet. Build the same graph with `ByteDanceSeedreamNodeV3` (model
    `seedream 5.5`; layout image into `images`). Pick its size preset for the take's size and aspect (1K, 2K or 4K at

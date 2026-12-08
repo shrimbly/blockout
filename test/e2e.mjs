@@ -1369,6 +1369,14 @@ try {
   ok(Math.abs(kept[0] - 3) < 0.05 && Math.abs(kept[2] - 7) < 0.05, `leaving mid-glide keeps the agent's still camera (${kept.join(',')})`);
   ok(await page.evaluate(() => window.canvas.store.state.mode === 'video' && getComputedStyle(document.getElementById('timeline')).display !== 'none' && document.getElementById('imagedock').hidden), 'I again brings the timeline back');
   ok(await page.isHidden('.chat-kind-row') && await page.isVisible('.chat-input-row'), 'and the chat input is the chat again');
+  // from the shot view: in and back out, the camera glides back to the shot camera before the shot view takes over
+  await page.evaluate(() => window.canvas.store.set({ view: 'shot' }));
+  await page.keyboard.press('i'); await page.waitForTimeout(700);
+  await page.keyboard.press('i'); await page.waitForTimeout(120);
+  const back = await page.evaluate(() => ({ view: window.canvas.store.state.view, gliding: !!window.canvas.viewport.glide }));
+  await page.waitForTimeout(500);
+  const end = await page.evaluate(() => window.canvas.store.state.view);
+  ok(back.view === "free" && back.gliding && end === "shot", `leaving image mode glides back to the shot camera, then the shot view takes over (${JSON.stringify(back)} → ${end})`);
   ok(errors.length === 0, `no page errors${errors.length ? `: ${errors.join(' | ')}` : ''}`);
 } finally {
   await browser.close();

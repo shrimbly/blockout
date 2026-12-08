@@ -142,7 +142,7 @@ Render (needs the canvas tab open)
 
 Image mode (the user frames a still and presses Generate; you run the image model, blockout-render skill)
   canvas mode image|video                   switch the tab between image mode and the timeline
-  canvas image [--aspect 16:9|3:2|4:5|1:1|9:16|21:9] [--model nano-banana-pro|nano-banana-2|seedream-5.5]
+  canvas image [--aspect 16:9|3:2|4:5|1:1|9:16|21:9] [--model nano-banana-3|nano-banana-pro|nano-banana-2|seedream-5.5]
                [--size 1K|2K|4K] [--count 1|2|4] [--grid on|off]   the still's settings (no flags: print them)
   canvas takes [--json]                     the takes: id, status, model, size, aspect, prompt (files in <scene>/images/)
   canvas take <id> --file <image> [--seed n --width w --height h]   the take's image is ready: it shows in the dock

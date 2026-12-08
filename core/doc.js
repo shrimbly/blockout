@@ -167,6 +167,7 @@ export const AUDIO_FILE = /^[a-z0-9][a-z0-9._-]*\.(mp3|wav|m4a|aac|ogg|oga|opus|
 // The aspect ratios, models and sizes the image mode offers. Models are run by the agent (blockout-render skill).
 export const IMAGE_ASPECTS = ['16:9', '3:2', '4:5', '1:1', '9:16', '21:9'];
 export const IMAGE_MODELS = {
+  'nano-banana-3': { label: 'Nano Banana 3', about: 'Google’s newest, sharpest detail' },
   'nano-banana-pro': { label: 'Nano Banana Pro', about: 'Holds your layout closely' },
   'nano-banana-2': { label: 'Nano Banana 2', about: 'Faster, costs less' },
   'seedream-5.5': { label: 'Seedream 5.5', about: 'Rich, cinematic colour' },

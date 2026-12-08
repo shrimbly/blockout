@@ -72,7 +72,7 @@ Send one op or an array (applied atomically: all or nothing, one undo step).
 | `shot.update` | `id?` (default active), `name` | `{ id, name }` |
 | `shot.move` | `id?`, `to` (1-based position in the sequence) | `{ id, order }` |
 | `shot.remove` | `id?` (not the last shot; removing the active one activates its neighbour) | `{ removed, active }` |
-| `image` | Image mode's settings (`doc.image`): `aspect` (16:9, 3:2, 4:5, 1:1, 9:16, 21:9), `model` (nano-banana-pro, nano-banana-2, seedream-5.5), `size` (1K, 2K, 4K), `count` (1, 2, 4 takes per Generate), `grid` (thirds over the frame), `camera` (the still camera `{ position, target, fov, roll?, fstop? }`; `null` clears it) | `{ image }` |
+| `image` | Image mode's settings (`doc.image`): `aspect` (16:9, 3:2, 4:5, 1:1, 9:16, 21:9), `model` (nano-banana-3, nano-banana-pro, nano-banana-2, seedream-5.5), `size` (1K, 2K, 4K), `count` (1, 2, 4 takes per Generate), `grid` (thirds over the frame), `camera` (the still camera `{ position, target, fov, roll?, fstop? }`; `null` clears it) | `{ image }` |
 | `controls.set` | `key`, `value` (any JSON; omit to delete) — state for custom controls | `{ key }` |
 | `load` | `doc` — replace the whole scene | |
 | `batch` | `ops: []` | `{ results }` |

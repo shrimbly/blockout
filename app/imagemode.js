@@ -639,8 +639,17 @@ export function mountImageMode({ viewport, beside, compare, chat }) {
   try { const v = JSON.parse(sessionStorage.getItem(VIDEO_KEY) || 'null'); if (v) ({ pose: videoPose, view: videoView } = v); } catch {}
   let morph = null;
 
+  let returning = null; // a glide back to the shot camera still in flight (exitCamera)
   function enterCamera(animate, restoring = false) {
     const s = store.state;
+    if (returning) { // back to image before the glide to the shot landed: video was on the shot view
+      const back = returning.back; returning = null;
+      if (!restoring) { videoView = 'shot'; videoPose = back; try { sessionStorage.setItem(VIDEO_KEY, JSON.stringify({ pose: videoPose, view: videoView })); } catch {} }
+      beside?.hide?.(); compare?.hide?.();
+      store.set({ playing: false, key: null, view: 'free' });
+      viewport.glideTo(settings().camera || shotPoseNow() || videoPose, animate ? IN : 0);
+      return;
+    }
     const fromShot = !restoring && s.view === 'shot';
     const shotNow = fromShot ? viewport.getPose() : null;
     // a reload in image mode keeps the video camera saved before it (the free camera now holds the still)
@@ -662,20 +671,21 @@ export function mountImageMode({ viewport, beside, compare, chat }) {
     if (pend) savedStill = pend.key;
     else if (store.doc) saveStill();
     if (videoView === 'shot') {
-      // the shot camera takes over: cross-fade from the still so the cut is soft
-      if (animate) crossfade();
-      if (videoPose) viewport.glideTo(videoPose, 0);
-      store.set({ view: 'shot' });
+      // glide the still camera to where the shot camera is at the playhead, then hand over to the shot view
+      // (same pose, so nothing jumps); the free camera goes back to where video left it, unseen
+      const to = animate ? shotPoseNow() : null;
+      if (!to) { if (videoPose) viewport.glideTo(videoPose, 0); store.set({ view: 'shot' }); return; }
+      const back = videoPose;
+      viewport.glideTo(to, OUT);
+      const token = returning = { back };
+      setTimeout(() => {
+        if (returning !== token) return;
+        returning = null;
+        if (isImage()) return;
+        store.set({ view: 'shot' });
+        if (back) viewport.glideTo(back, 0);
+      }, OUT + 20);
     } else if (videoPose) viewport.glideTo(videoPose, animate ? OUT : 0);
-  }
-  function crossfade() {
-    try {
-      const url = viewport.capture();
-      if (!url) return;
-      const img = h('img.mode-xfade', { src: url, alt: '' });
-      document.getElementById('stage').append(img);
-      img.animate([{ opacity: 1 }, { opacity: 0 }], { duration: OUT, easing: EASE }).finished.then(() => img.remove(), () => img.remove());
-    } catch {}
   }
 
   /** Switch between video and image mode, with the fold (see the design canvas's motion spec). */
