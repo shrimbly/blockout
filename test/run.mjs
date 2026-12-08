@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { createDoc, applyOps, migrate, PRIMITIVES, shotList, shotTimeline, PERSON_POSES, PERSON_JOINTS, objectHeight, parseJoints, describe } from '../core/doc.js';
 import { shotBrief, briefText, describeMove, ratioOf, timelineBrief, timelineText } from '../core/brief.js';
 import { findSlots, fillRecipe, listRecipes, BUILTIN } from '../skills/blockout-render/scripts/recipe.mjs';
-import { bezier, sampleCamera, sampleObject, resolveEase, EASES, remapTime, fovToLens, lensToFov, isCut, sweep, splitEase, removeEasePoint, easeName, easeSegments, shudderOffset } from '../core/curves.js';
+import { bezier, sampleCamera, sampleObject, resolveEase, EASES, remapTime, fovToLens, lensToFov, isCut, sweep, splitEase, removeEasePoint, easeName, easeSegments, shudderOffset, lerpFstop } from '../core/curves.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -107,6 +107,26 @@ test('multi-point eases: add points without changing the shape, pass through the
   assert.deepEqual(doc.timeline.keys[0].ease, up);
   ({ doc } = applyOps(doc, { op: 'key.update', id: 'k1', ease: [0.2, 0, 0.3, 1] }));
   assert.deepEqual(doc.timeline.keys[0].ease, [0.2, 0, 0.3, 1]);
+});
+
+test('depth of field: a key fstop, cleared by "off", blended in 1/N and kept by moves', () => {
+  let { doc } = applyOps(createDoc(), { op: 'key.update', id: 'k1', fstop: 2 });
+  assert.equal(doc.timeline.keys[0].fstop, 2);
+  assert.throws(() => applyOps(doc, { op: 'key.update', id: 'k1', fstop: 100 }), /fstop must be/);
+  // k2 has no fstop: halfway from f/2 to off is 1/N = 0.25, f/4
+  const mid = sampleCamera({ ...doc.timeline, keys: doc.timeline.keys.map((k) => ({ ...k, ease: 'linear' })) }, 2.5);
+  assert.equal(mid.fstop, 4);
+  assert.equal(sampleCamera(doc.timeline, 5).fstop, null);
+  assert.equal(lerpFstop(null, null, 0.5), null);
+  // a move from k1 keeps its depth of field on the end key
+  const moved = applyOps(doc, { op: 'cam.move', move: 'push', t: 0, over: 2, by: 1 }).doc;
+  assert.equal(moved.timeline.keys.find((k) => k.t === 2).fstop, 2);
+  // a new key at k1's time with fstop off clears it
+  ({ doc } = applyOps(doc, { op: 'key.add', t: 0, fstop: 'off' }));
+  assert.equal('fstop' in doc.timeline.keys[0], false);
+  ({ doc } = applyOps(doc, { op: 'key.update', id: 'k2', fstop: 1.4 }));
+  ({ doc } = applyOps(doc, { op: 'key.update', id: 'k2', fstop: null }));
+  assert.equal('fstop' in doc.timeline.keys[1], false);
 });
 
 test('camera sampling hits keys and respects ease and speed', () => {

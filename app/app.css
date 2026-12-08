@@ -415,6 +415,12 @@ code { font-family: var(--cc-mono); font-size: 11px; }
 :is(.shot-pop, .audio-pop, .moves-pop) .cc-select, .tl-path { appearance: none; -webkit-appearance: none; padding-right: 22px; background-repeat: no-repeat; background-position: right 7px center; background-size: 10px 10px;
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23908e88' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5 6.5 8 9.5 11 6.5'/%3E%3C/svg%3E"); }
 .cc-affix.is-disabled { opacity: 0.45; pointer-events: none; }
+/* f-stop field: reads as one value, f/2.8, in the number's own font and size (the f/ dimmed) */
+.tl-fstop { padding: 0 7px; gap: 0; }
+.tl-fstop > .cc-affix__unit { font-family: var(--cc-mono); font-size: inherit; letter-spacing: -0.02em; }
+.tl-fstop > .cc-field { text-align: left; padding: 0; width: 3.5ch !important; }
+@supports (field-sizing: content) { .tl-fstop > .cc-field { width: auto !important; field-sizing: content; min-width: 2ch; } }
+.tl-fstop > .cc-field::placeholder { color: var(--cc-text-dim); }
 .tl-objkey { gap: 6px; flex: none; max-width: 180px; }
 .tl-objkey[hidden] { display: none; }
 .tl-objkey > span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -625,3 +631,4 @@ body:not(.has-audio) .cc-resize--audio { display: none; }
 body.is-resizing-y, body.is-resizing-y * { cursor: ns-resize !important; user-select: none; }
 body.is-resizing-x, body.is-resizing-x * { cursor: ew-resize !important; user-select: none; }
 @media (max-width: 900px) { .cc-resize--left { display: none; } }
+.tl-fstop:has(> .cc-field:placeholder-shown) > .cc-affix__unit { display: none; } /* off reads "off", not "f/off" */

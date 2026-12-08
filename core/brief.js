@@ -3,7 +3,7 @@
 // Read-only: built from the scene doc for agents that have to describe a shot, e.g. in a prompt for a
 // video model that follows the blockout export. `canvas brief` prints it.
 
-import { sampleObject, remapTime, isCut, easeName, fovToLens } from './curves.js';
+import { sampleObject, remapTime, isCut, easeName, fovToLens, fmtFstop } from './curves.js';
 import { findShot, shotList, objectHeight } from './doc.js';
 
 const DEG = 180 / Math.PI;
@@ -77,6 +77,7 @@ export function describeFraming(doc, timeline, pose, t) {
     pitch: r1(pitch),
   };
   if (pose.roll) out.roll = r1(pose.roll);
+  if (pose.fstop) out.fstop = pose.fstop;
   if (subject) {
     out.subject = subject.id;
     if (subject.type === 'person') {
@@ -92,12 +93,13 @@ export function describeFraming(doc, timeline, pose, t) {
   if (out.size) bits[0] += ` of ${subject.id}`;
   if (out.side) bits.push(out.side);
   bits.push(`${out.height} (${out.cameraHeight} m)${out.angle === 'level' ? '' : `, ${out.angle}`}`, `${out.distance} m away`, `${out.lens}mm`);
+  if (out.fstop) bits.push(`f/${fmtFstop(out.fstop)}, ${out.fstop <= 2.8 ? 'shallow depth of field' : out.fstop <= 5.6 ? 'soft background' : 'mostly in focus'}, focused ${subject ? `on ${subject.id}` : 'at the aim'}`);
   if (out.roll) bits.push(`rolled ${Math.abs(out.roll)}° ${out.roll > 0 ? 'clockwise' : 'anticlockwise'}`);
   out.text = bits.join(' · ');
   return out;
 }
 
-const poseOf = (k) => ({ position: k.position, target: k.target, fov: k.fov ?? 40, roll: k.roll ?? 0 });
+const poseOf = (k) => ({ position: k.position, target: k.target, fov: k.fov ?? 40, roll: k.roll ?? 0, fstop: k.fstop || null });
 const aimOf = (p) => { const d = sub(p.target, p.position); return { yaw: Math.atan2(d[0], d[2]) * DEG, pitch: Math.atan2(d[1], Math.hypot(d[0], d[2])) * DEG, dist: len(d) }; };
 const MOVE_LABEL = { push: 'push in', dollyZoom: 'dolly zoom' };
 
@@ -117,6 +119,7 @@ export function describeMove(a, b, seconds) {
     tilt: r1(ab.pitch - aa.pitch), // + up
     lens: [Math.round(fovToLens(A.fov)), Math.round(fovToLens(B.fov))],
     roll: r1(B.roll - A.roll),
+    ...(A.fstop || B.fstop ? { fstop: [A.fstop, B.fstop] } : {}), // depth of field, null = off
     distance: [r2(aa.dist), r2(ab.dist)],
   };
   const p = a.path;

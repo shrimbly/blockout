@@ -7,7 +7,8 @@ import { TransformControls } from 'three/addons/controls/TransformControls.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { clone as cloneSkinned } from 'three/addons/utils/SkeletonUtils.js';
 import { buildGeometry } from './geometry.js';
-import { isCut, sampleCamera, sampleObject, remapTime, fovToLens, lensToFov } from '/core/curves.js';
+import { isCut, sampleCamera, sampleObject, remapTime, fovToLens, lensToFov, fmtFstop } from '/core/curves.js';
+import { Dof } from './dof.js';
 import { store } from './store.js';
 import { toast } from './ui/kit.js';
 
@@ -15,6 +16,8 @@ const DEG = Math.PI / 180;
 const r3 = (v) => Math.round(v * 1000) / 1000;
 const ACCENT = new THREE.Color('#ff5a1f');
 const LENS = { min: 8, max: 300 }; // mm, the same range as the timeline's lens field
+// Depth of field by Shift + scroll and the timeline's f-stop field: f/1.2 to f/22, past f/22 is off
+export const DOF = { min: 1.2, max: 22 };
 const SAFE = { top: 52, bottom: 124, side: 16, chat: 364, gap: 24 }; // keep the shot frame clear of the floating UI
 
 export class Viewport {
@@ -45,6 +48,7 @@ export class Viewport {
     this._buildShotHelpers();
     this._bindPicking();
     this._bindLensWheel();
+    this._bindDofWheel();
     this._bindFly();
 
     this.layout();
@@ -165,6 +169,9 @@ export class Viewport {
     // the roll back on after the orbit has aimed it. The shot camera's comes from the timeline keys
     // unless it is being hand-framed.
     this.freeRoll = 0; this.shotRoll = 0;
+    // Depth of field (f-number, null = all sharp) of each camera, focused on its aim point. Like roll, the
+    // shot camera's comes from the keys unless it is being hand-framed.
+    this.freeFstop = null; this.shotFstop = null;
     this.freeOrbit = new OrbitControls(this.freeCam, this.canvas);
     this.freeOrbit.enableDamping = true; this.freeOrbit.dampingFactor = 0.12;
     this.shotOrbit = new OrbitControls(this.shotCam, this.canvas);
@@ -268,6 +275,45 @@ export class Viewport {
         }
       }
       store.emit('state', { lens: true }); // refresh the lens field
+    }, { capture: true, passive: false });
+  }
+
+  // Shift + scroll sets the depth of field (the f-stop; focus is on the aim point, so click to focus). Up opens
+  // the aperture (more blur), down closes it, and past f/22 it turns off. Like Ctrl/Cmd + scroll for the
+  // lens: in free view the free camera's and the selected key's; in shot view it hand-frames the shot camera.
+  _bindDofWheel() {
+    let commit = null, tip = null;
+    this._on('wheel', (e) => {
+      if (!e.shiftKey || e.ctrlKey || e.metaKey || this.fly?.held) return;
+      e.preventDefault();
+      e.stopImmediatePropagation(); // keep OrbitControls from also zooming
+      // with Shift a mouse wheel scrolls sideways on macOS: take whichever axis moved
+      const raw = Math.abs(e.deltaY) >= Math.abs(e.deltaX) ? e.deltaY : e.deltaX;
+      const dy = raw * (e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? 400 : 1);
+      if (!dy) return;
+      const step = Math.max(-0.08, Math.min(0.08, dy * 0.01)) * 1.45; // a wheel notch is about a third of a stop
+      const shot = store.state.view === 'shot';
+      const cur = shot ? this.shotFstop : this.freeFstop;
+      let next;
+      if (!cur) next = step < 0 ? 16 : null; // off: opening up starts at f/16
+      else { next = cur * Math.exp(step); if (next > DOF.max * 1.05) next = null; else next = Math.max(DOF.min, Math.min(DOF.max, next)); }
+      next = next && +next.toFixed(2);
+      if (next === cur) return;
+      if (shot) {
+        if (store.state.playing) store.set({ playing: false });
+        this.shotFstop = next;
+        store.set({ camDirty: true });
+      } else {
+        this.freeFstop = next;
+        const id = store.state.key;
+        if (id) {
+          clearTimeout(commit);
+          commit = setTimeout(() => store.op({ op: 'key.update', id, fstop: this.freeFstop ? +fmtFstop(this.freeFstop) : 'off' }, 'edit key').catch(() => {}), 250);
+        }
+      }
+      tip?.remove(); // one toast that follows the wheel
+      tip = toast(next ? `Depth of field f/${fmtFstop(next)}` : 'Depth of field off', { ms: 1200 });
+      store.emit('state', { lens: true }); // refresh the f-stop field
     }, { capture: true, passive: false });
   }
 
@@ -432,6 +478,7 @@ export class Viewport {
       this.freeCam.up.set(0, 1, 0);
       this.setFreeFov(this.shotCam.fov);
       this.freeRoll = this.shotRoll;
+      this.freeFstop = this.shotFstop;
       this.freeOrbit.update();
     }
     this._lastView = store.state.view;
@@ -575,7 +622,7 @@ export class Viewport {
     cam.up.set(0, 1, 0);
     cam.lookAt(...s.target);
     if (s.roll) cam.rotateZ(s.roll * DEG);
-    if (cam === this.shotCam) this.shotRoll = s.roll || 0;
+    if (cam === this.shotCam) { this.shotRoll = s.roll || 0; this.shotFstop = s.fstop || null; }
     if (cam.fov !== s.fov) { cam.fov = s.fov; cam.updateProjectionMatrix(); }
     if (orbit) orbit.target.fromArray(s.target);
     return s;
@@ -607,7 +654,7 @@ export class Viewport {
   getPose() {
     const shot = store.state.view === 'shot';
     const cam = this.activeCam, orbit = this.activeOrbit;
-    return { position: cam.position.toArray().map(r3), target: orbit.target.toArray().map(r3), fov: Math.round(cam.fov * 100) / 100, roll: Math.round((shot ? this.shotRoll : this.freeRoll) * 100) / 100, view: shot ? 'shot' : 'free', time: store.state.time };
+    return { position: cam.position.toArray().map(r3), target: orbit.target.toArray().map(r3), fov: Math.round(cam.fov * 100) / 100, roll: Math.round((shot ? this.shotRoll : this.freeRoll) * 100) / 100, fstop: (shot ? this.shotFstop : this.freeFstop) || null, view: shot ? 'shot' : 'free', time: store.state.time };
   }
 
   /** Point the active camera at an object (or the whole set). */
@@ -789,7 +836,12 @@ export class Viewport {
       this._applyRoll(this.freeCam, this.freeOrbit, this.freeRoll);
       this._updateRig();
     } else if (camDirty) this._applyRoll(this.shotCam, this.shotOrbit, this.shotRoll);
-    this.renderer.render(this.scene, this.activeCam);
+    const fstop = view === 'shot' ? this.shotFstop : this.freeFstop;
+    if (fstop) {
+      if (this.dof?.renderer !== this.renderer) { this.dof?.dispose(); this.dof = new Dof(64); this.dof.renderer = this.renderer; }
+      const cam = this.activeCam;
+      this.dof.render(this.renderer, this.scene, cam, { fstop, focus: cam.position.distanceTo(this.activeOrbit.target), overlay: [this.helpers, this.gizmoHelper] });
+    } else this.renderer.render(this.scene, this.activeCam);
   }
 
   _updateRig() {
@@ -841,12 +893,12 @@ export class Viewport {
    * Helpers and gizmos are hidden; the grid follows opts.grid (default: the scene setting).
    * opts.timeline renders another shot's camera and action instead of the active one.
    */
-  renderShot(t, width, height, { grid, view = 'shot', from, target, fov, up, only, extra, timeline = store.doc.timeline } = {}) {
+  renderShot(t, width, height, { grid, view = 'shot', from, target, fov, up, only, extra, dof = true, timeline = store.doc.timeline } = {}) {
     // One offscreen renderer for the life of the tab, resized to each request. Making a new one per size
     // (snapshot, storyboard, inspect sheets and save thumbnails all differ) leaked a WebGL context each
     // time, since dispose() doesn't release it, and past the browser's limit (~16) it killed the oldest
     // context: the viewport's, so the canvas went blank until a reload.
-    if (this.off?.renderer.getContext().isContextLost()) { this.off.renderer.dispose(); this.off = null; }
+    if (this.off?.renderer.getContext().isContextLost()) { this.off.dof?.dispose(); this.off.renderer.dispose(); this.off = null; }
     if (!this.off) {
       const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true, logarithmicDepthBuffer: true });
       renderer.setPixelRatio(1);
@@ -859,10 +911,16 @@ export class Viewport {
       this.off.w = width; this.off.h = height;
     }
     const { renderer, cam } = this.off;
+    let lens = null; // depth of field: { fstop, focus }, none for the agent's own inspection cameras
     if (from && target) { // a camera of the agent's own, e.g. to check one area without touching the user's view
       cam.position.fromArray(from); cam.up.set(...(up || [0, 1, 0])); cam.lookAt(...target); cam.fov = fov || 40;
-    } else if (view === 'free') { cam.position.copy(this.freeCam.position); cam.quaternion.copy(this.freeCam.quaternion); cam.fov = this.freeCam.fov; }
-    else this.poseCamera(cam, t, null, timeline);
+    } else if (view === 'free') {
+      cam.position.copy(this.freeCam.position); cam.quaternion.copy(this.freeCam.quaternion); cam.fov = this.freeCam.fov;
+      if (this.freeFstop) lens = { fstop: this.freeFstop, focus: this.freeCam.position.distanceTo(this.freeOrbit.target) };
+    } else {
+      const s = this.poseCamera(cam, t, null, timeline);
+      if (s?.fstop) lens = { fstop: s.fstop, focus: Math.hypot(...s.target.map((v, i) => v - s.position[i])) };
+    }
     cam.aspect = width / height; cam.updateProjectionMatrix();
     const restore = [[this.helpers, this.helpers.visible], [this.gizmoHelper, this.gizmoHelper.visible], [this.grid, this.grid.visible]];
     this.helpers.visible = false; this.gizmoHelper.visible = false;
@@ -873,7 +931,10 @@ export class Viewport {
     if (only) for (const [id, m] of this.meshes) if (!only.has(id)) { restore.push([m.mesh, m.mesh.visible]); m.mesh.visible = false; }
     if (extra?.length) this.scene.add(...extra);
     this.poseObjects(t, timeline);
-    renderer.render(this.scene, cam);
+    if (lens && dof) {
+      if (!this.off.dof) this.off.dof = new Dof(160); // more samples than the live view: exports want smooth bokeh
+      this.off.dof.render(renderer, this.scene, cam, lens);
+    } else renderer.render(this.scene, cam);
     this.poseObjects(store.state.time);
     if (extra?.length) this.scene.remove(...extra);
     for (const [o, v] of restore) o.visible = v;
