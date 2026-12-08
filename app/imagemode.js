@@ -177,9 +177,19 @@ export function mountImageMode({ viewport, beside, compare, chat }) {
   };
   function matchShot() { const p = shotPoseNow(); if (p) { viewport.glideTo(p); setTimeout(keepStill, IN); } }
   // the still camera moves by orbit, fly, lens wheel and click-to-aim: keep it once it settles
+  // The still camera changed by someone else (the agent, an undo): go there. Our own saves come back equal.
+  // Called on every doc and by the poll below, so a change that lands mid-switch or mid-glide is applied after.
+  function reconcileStill() {
+    if (!isImage() || !store.doc || morph || viewport.glide || viewport.frameTween) return;
+    const cam = settings().camera, key = cam && JSON.stringify(cam);
+    if (!key || key === savedStill) return;
+    savedStill = key;
+    if (key !== JSON.stringify(viewport.freePose())) { clearTimeout(stillTimer); viewport.glideTo(cam, reduced() ? 0 : 240); }
+  }
   let lastPose = '';
   setInterval(() => {
     if (!isImage() || !store.doc) return;
+    reconcileStill();
     const p = JSON.stringify(viewport.freePose());
     if (p !== lastPose) { lastPose = p; keepStill(); thumbDirty = true; }
     syncCamera();
@@ -649,12 +659,7 @@ export function mountImageMode({ viewport, beside, compare, chat }) {
     thumbDirty = true; // the scene or the aspect may have changed what the frame shows
     if (!isImage()) return;
     viewport.layout();
-    // the still camera changed by someone else (the agent, an undo): go there. Our own saves come back equal.
-    const cam = settings().camera, key = cam && JSON.stringify(cam);
-    if (key && key !== savedStill && !morph && !viewport.glide) {
-      savedStill = key;
-      if (key !== JSON.stringify(viewport.freePose())) { clearTimeout(stillTimer); viewport.glideTo(cam, reduced() ? 0 : 240); }
-    }
+    reconcileStill();
   });
   store.on('takes', () => { renderTakes(); if (openId) paintTake(); });
   let first = true;

@@ -1302,6 +1302,12 @@ try {
   await page.click('.chat-kind button[data-value="image"]');
   const dockTop = (await rect('#imagedock')).y;
   ok(im.f.y + im.f.h < dockTop, 'the frame stays above the image dock');
+  // the agent sets the still camera (even mid-glide): the live camera goes there and Generate uses it
+  await page.evaluate(() => window.canvas.viewport.glideTo({ position: [9, 3, 9], target: [0, 1, 0], fov: 50 }, 400));
+  await fetch(`http://127.0.0.1:${PORT}/api/op`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ops: { op: 'image', camera: { position: [4, 2, 6], target: [0, 1, 0], fov: 40 } } }) });
+  await page.waitForTimeout(1400);
+  const still = await page.evaluate(() => window.canvas.viewport.freePose());
+  ok(Math.abs(still.position[0] - 4) < 0.05 && Math.abs(still.position[2] - 6) < 0.05, `a still camera set by the agent mid-glide is applied after it (${still.position.join(',')})`);
   await page.click('.imgd-aspect'); await page.click('.imgm-item:has-text("4:5")'); await page.waitForTimeout(700);
   const f45 = await page.evaluate(() => window.canvas.viewport.shotFrame);
   ok(Math.abs(f45.w / f45.h - 0.8) < 0.02, 'picking 4:5 reframes the still');
