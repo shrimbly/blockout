@@ -969,9 +969,13 @@ test('image mode over HTTP: Generate opens takes, the agent fills them, and pend
   const { spawn, execFileSync } = await import('node:child_process');
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'canvas-image-'));
   const port = 5389;
-  const srv = spawn(process.execPath, [path.join(ROOT, 'bin/canvas.mjs'), 'serve', '--scene', path.join(dir, 'scene.json'), '--port', String(port)], { stdio: 'ignore' });
   const base = `http://127.0.0.1:${port}`;
-  for (let i = 0; i < 50; i++) { try { await fetch(`${base}/api/status`); break; } catch { await new Promise((r) => setTimeout(r, 100)); } }
+  const start = async () => {
+    const p = spawn(process.execPath, [path.join(ROOT, 'bin/canvas.mjs'), 'serve', '--scene', path.join(dir, 'scene.json'), '--port', String(port)], { stdio: 'ignore' });
+    for (let i = 0; i < 50; i++) { try { await fetch(`${base}/api/status`); break; } catch { await new Promise((r) => setTimeout(r, 100)); } }
+    return p;
+  };
+  let srv = await start();
   const cli = (...args) => execFileSync(process.execPath, [path.join(ROOT, 'bin/canvas.mjs'), ...args], { env: { ...process.env, CANVAS_PORT: String(port) }, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
   const post = async (url, body) => (await fetch(base + url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })).json();
   // a 1×1 png
@@ -1017,6 +1021,11 @@ test('image mode over HTTP: Generate opens takes, the agent fills them, and pend
     assert.deepEqual(JSON.parse(cli('takes', '--json')).takes.map((t) => t.id), ['take-1']);
     // after the delete, its id (or any made-up one) can't be given to a new take
     for (const id of ['take-2', 'custom', 'take-0']) assert.equal((await post('/api/takes', { op: 'add', prompt: 'x', id, source: 'ui' })).ok, false, id);
+    // and not after a restart either: the counter is read back from takes.json
+    srv.kill(); await new Promise((r) => srv.once('exit', r));
+    srv = await start();
+    assert.equal((await post('/api/takes', { op: 'add', prompt: 'x', id: 'take-2', source: 'ui' })).ok, false);
+    assert.equal((await post('/api/takes', { op: 'add', prompt: 'after restart', source: 'ui' })).result.id, 'take-3');
   } finally { srv.kill(); }
 });
 
@@ -1025,9 +1034,13 @@ test('say --attach: a reply carries a video, served with byte ranges so it can b
   const { spawn, execFileSync } = await import('node:child_process');
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'canvas-attach-'));
   const port = 5392;
-  const srv = spawn(process.execPath, [path.join(ROOT, 'bin/canvas.mjs'), 'serve', '--scene', path.join(dir, 'scene.json'), '--port', String(port)], { stdio: 'ignore' });
   const base = `http://127.0.0.1:${port}`;
-  for (let i = 0; i < 50; i++) { try { await fetch(`${base}/api/status`); break; } catch { await new Promise((r) => setTimeout(r, 100)); } }
+  const start = async () => {
+    const p = spawn(process.execPath, [path.join(ROOT, 'bin/canvas.mjs'), 'serve', '--scene', path.join(dir, 'scene.json'), '--port', String(port)], { stdio: 'ignore' });
+    for (let i = 0; i < 50; i++) { try { await fetch(`${base}/api/status`); break; } catch { await new Promise((r) => setTimeout(r, 100)); } }
+    return p;
+  };
+  let srv = await start();
   const cli = (...args) => execFileSync(process.execPath, [path.join(ROOT, 'bin/canvas.mjs'), ...args], { env: { ...process.env, CANVAS_PORT: String(port) }, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
   try {
     const video = path.join(dir, 'my render.mp4');
@@ -1255,9 +1268,13 @@ test('canvas import uploads a GLB to models/, adds a model and --fit sets the sh
   const { spawn, execFileSync } = await import('node:child_process');
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'canvas-model-'));
   const port = 5394;
-  const srv = spawn(process.execPath, [path.join(ROOT, 'bin/canvas.mjs'), 'serve', '--scene', path.join(dir, 'scene.json'), '--port', String(port)], { stdio: 'ignore' });
   const base = `http://127.0.0.1:${port}`;
-  for (let i = 0; i < 50; i++) { try { await fetch(`${base}/api/status`); break; } catch { await new Promise((r) => setTimeout(r, 100)); } }
+  const start = async () => {
+    const p = spawn(process.execPath, [path.join(ROOT, 'bin/canvas.mjs'), 'serve', '--scene', path.join(dir, 'scene.json'), '--port', String(port)], { stdio: 'ignore' });
+    for (let i = 0; i < 50; i++) { try { await fetch(`${base}/api/status`); break; } catch { await new Promise((r) => setTimeout(r, 100)); } }
+    return p;
+  };
+  let srv = await start();
   const cli = (...args) => execFileSync(process.execPath, [path.join(ROOT, 'bin/canvas.mjs'), ...args], { env: { ...process.env, CANVAS_PORT: String(port) }, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
   try {
     const file = path.join(dir, 'My Dance.glb');
@@ -1290,9 +1307,13 @@ test('save-rm deletes a save: it leaves the list, its file and thumbnail move to
   const { spawn, execFileSync } = await import('node:child_process');
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'canvas-saverm-'));
   const port = 5393;
-  const srv = spawn(process.execPath, [path.join(ROOT, 'bin/canvas.mjs'), 'serve', '--scene', path.join(dir, 'scene.json'), '--port', String(port)], { stdio: 'ignore' });
   const base = `http://127.0.0.1:${port}`;
-  for (let i = 0; i < 50; i++) { try { await fetch(`${base}/api/status`); break; } catch { await new Promise((r) => setTimeout(r, 100)); } }
+  const start = async () => {
+    const p = spawn(process.execPath, [path.join(ROOT, 'bin/canvas.mjs'), 'serve', '--scene', path.join(dir, 'scene.json'), '--port', String(port)], { stdio: 'ignore' });
+    for (let i = 0; i < 50; i++) { try { await fetch(`${base}/api/status`); break; } catch { await new Promise((r) => setTimeout(r, 100)); } }
+    return p;
+  };
+  let srv = await start();
   const cli = (...args) => execFileSync(process.execPath, [path.join(ROOT, 'bin/canvas.mjs'), ...args], { env: { ...process.env, CANVAS_PORT: String(port) }, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
   try {
     cli('save', 'keep');
@@ -1313,9 +1334,13 @@ test('high detail: a Review card per prompt, and the final reply waits for writt
   const os = await import('node:os');
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'canvas-detail-'));
   const port = 5394;
-  const srv = spawn(process.execPath, [path.join(ROOT, 'bin/canvas.mjs'), 'serve', '--scene', path.join(dir, 'scene.json'), '--port', String(port)], { stdio: 'ignore' });
   const base = `http://127.0.0.1:${port}`;
-  for (let i = 0; i < 50; i++) { try { await fetch(`${base}/api/status`); break; } catch { await new Promise((r) => setTimeout(r, 100)); } }
+  const start = async () => {
+    const p = spawn(process.execPath, [path.join(ROOT, 'bin/canvas.mjs'), 'serve', '--scene', path.join(dir, 'scene.json'), '--port', String(port)], { stdio: 'ignore' });
+    for (let i = 0; i < 50; i++) { try { await fetch(`${base}/api/status`); break; } catch { await new Promise((r) => setTimeout(r, 100)); } }
+    return p;
+  };
+  let srv = await start();
   // async, so the fake tab below can answer the CLI's render calls meanwhile
   const cli = (...args) => new Promise((resolve, reject) => execFile(process.execPath, [path.join(ROOT, 'bin/canvas.mjs'), ...args], { env: { ...process.env, CANVAS_PORT: String(port) }, encoding: 'utf8' },
     (err, stdout, stderr) => (err ? reject(Object.assign(new Error(stderr || err.message), { stdout })) : resolve(stdout))));
