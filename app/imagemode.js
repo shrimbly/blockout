@@ -8,7 +8,7 @@
 
 import { h, button, segmented, number, affix, icon, toast } from './ui/kit.js';
 import { store } from './store.js';
-import { IMAGE_ASPECTS, IMAGE_MODELS, IMAGE_SIZES, imageOf, aspectOf } from '/core/doc.js';
+import { IMAGE_ASPECTS, IMAGE_MODELS, IMAGE_SIZES, imageOf, aspectOf, normStill } from '/core/doc.js';
 import { sampleCamera, lensToFov, fovToLens, FSTOP } from '/core/curves.js';
 import { RENDER_REQUEST } from './prompt.js';
 
@@ -166,7 +166,9 @@ export function mountImageMode({ viewport, beside, compare, chat }) {
   // ---------- the still camera ----------
   let stillTimer = 0;
   let savedStill = ''; // the still camera as we last saved it, to tell our own saves from other changes
-  function saveStill() { const p = viewport.freePose(); savedStill = JSON.stringify(p); setImage({ camera: p }, true); }
+  // compare poses the way the doc stores them (no zero roll, no empty f-stop), so our own save's echo matches
+  const poseKey = (c) => { try { return c ? JSON.stringify(normStill(c)) : ''; } catch { return ''; } };
+  function saveStill() { const p = viewport.freePose(); savedStill = poseKey(p); setImage({ camera: p }, true); }
   function keepStill() {
     clearTimeout(stillTimer);
     stillTimer = setTimeout(() => { if (isImage() && store.doc) saveStill(); }, 600);
@@ -181,14 +183,14 @@ export function mountImageMode({ viewport, beside, compare, chat }) {
   // Called on every doc and by the poll below, so a change that lands mid-switch or mid-glide is applied after.
   function reconcileStill() {
     if (!isImage() || !store.doc || morph || viewport.glide || viewport.frameTween) return;
-    const cam = settings().camera, key = cam && JSON.stringify(cam);
+    const cam = settings().camera, key = poseKey(cam);
     if (!key || key === savedStill) return;
     savedStill = key;
-    if (key !== JSON.stringify(viewport.freePose())) { clearTimeout(stillTimer); viewport.glideTo(cam, reduced() ? 0 : 240); }
+    if (key !== poseKey(viewport.freePose())) { clearTimeout(stillTimer); viewport.glideTo(cam, reduced() ? 0 : 240); }
   }
   // a still camera set by someone else that hasn't been applied yet (it landed mid-switch or mid-glide)
   function pendingStill() {
-    const cam = settings().camera, key = cam && JSON.stringify(cam);
+    const cam = settings().camera, key = poseKey(cam);
     return key && key !== savedStill ? { cam, key } : null;
   }
   // apply it now, without a glide: Generate must capture that camera, not the pose it is gliding from
