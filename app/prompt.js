@@ -3,7 +3,7 @@
 // The panel docks on the right; the sidebar toggle in the top-right menu opens and closes it.
 
 import { h, icon, button } from './ui/kit.js';
-import { describe } from '/core/doc.js';
+import { describe, IMAGE_MODELS } from '/core/doc.js';
 import { store } from './store.js';
 import { askCard } from './ask.js';
 import { progressCard } from './progress.js';
@@ -355,6 +355,8 @@ export function mountPrompt(root, { viewport, corner, beside, compare }) {
     return h('span.chat-meta.is-stale', {}, 'no reply yet');
   }
 
+  const imageTag = (im) => `${im.count} image${im.count === 1 ? '' : 's'} · ${IMAGE_MODELS[im.model]?.label || im.model} · ${im.size} · ${im.aspect}`;
+
   // One of your messages: its images, its text and (in the open chat) its status.
   function fillPrompt(el, p, st = null) {
     el.title = [p.at ? time(p.at) : '', ctxLine(p.context)].filter(Boolean).join(' · ');
@@ -363,8 +365,10 @@ export function mountPrompt(root, { viewport, corner, beside, compare }) {
     el.replaceChildren(
       ...(imgs.length ? [h('div.chat-imgs', {}, ...imgs)] : []),
       ...(models.length ? [h('div.chat-models', {}, ...models)] : []),
-      ...(p.text ? [h('div.chat-bubble', {}, p.text)] : []),
-      ...(p.detail === 'high' || st ? [h('div.chat-foot', {}, ...(p.detail === 'high' ? [h('span.chat-detail-tag', {}, icon('sparkle'), 'High detail')] : []), ...(st ? [st] : []))] : []));
+      // an image mode Generate shows just the user's prompt, with what it asked for underneath
+      ...(p.image?.prompt ? [h('div.chat-bubble', {}, p.image.prompt)] : p.text ? [h('div.chat-bubble', {}, p.text)] : []),
+      ...(p.detail === 'high' || p.image || st ? [h('div.chat-foot', {}, ...(p.detail === 'high' ? [h('span.chat-detail-tag', {}, icon('sparkle'), 'High detail')] : []),
+        ...(p.image ? [h('span.chat-detail-tag', {}, icon('image'), imageTag(p.image))] : []), ...(st ? [st] : []))] : []));
     return el;
   }
   const newCard = (m, answered) => askCard(m, { answered, upload: uploadImage, post: (route, body) => store.post(route, body), context, onChange: () => { if (nearEnd()) scrollToEnd(); } });

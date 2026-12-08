@@ -1,0 +1,67 @@
+# Image mode: stills from the blockout frame
+
+In Blockout's image mode the user frames a still (the free camera, seen through a frame at the image's
+aspect), writes a prompt and presses **Generate**. The app renders the frame, opens one **take** per image
+asked for (they tick in the dock at the bottom while they wait), and sends you one canvas prompt:
+
+```
+[canvas prompt p…] Generate images from this frame with ComfyUI (blockout-render skill, image mode). <their prompt>
+images: <scene folder>/images/frame-….png [, references …]
+image request from image mode: 2 takes (take-7, take-8), model nano-banana-pro, 2K, aspect 16:9. …
+```
+
+The first image is the **blockout frame**: it sets the layout (where things are, the lens, the horizon).
+Any others are the user's references (a face, a place, a look). Settings are the image mode's own:
+`canvas image` prints them, `canvas takes` lists every take.
+
+## Rules for this flow
+
+- **Pressing Generate was the go.** Do not show a confirm card or a prompt review: the user wrote the
+  prompt and chose the model, size and count in the dock. Run it.
+- **Every take ends.** Each take id in the request gets `canvas take <id> --file <image>` or
+  `canvas take <id> --fail "<why, in plain words>"`. The Stop hook holds the session while a take is still
+  generating. Do not post a progress card; the takes in the dock are the progress.
+- One line in the chat at the end: `canvas say --reply <prompt id> "2 takes from Nano Banana Pro, 41 s."`
+  Do not attach the images to the chat; they are in the dock.
+- Ask nothing unless something is missing that you cannot work out (no ComfyUI connected: say what to set
+  up, references/running.md, and fail the takes with that reason).
+
+## Steps
+
+1. **Recipe by model.** `nano-banana-pro` and `nano-banana-2`: the built-in `image-nano-banana-pro` recipe
+   (nano-banana-2 sets the node's `model` to `Nano Banana 2 (Gemini 3.1 Flash Image)`: `--set 2.model=…`).
+   `seedream-5.5`: no built-in recipe yet. Build the same graph with `ByteDanceSeedreamNodeV3` (model
+   `seedream 5.5`; frame into `images`; size by width and height for the aspect, 2K at most, so 4K becomes
+   2K: say so in the closing line). Check its inputs with `get_node` / `comfy nodes show` first.
+   A recipe the user saved for images (in `<scene folder>/recipes/`) wins when they name it.
+2. **Folder.** One folder for the request:
+   `node <skill>/scripts/recipe.mjs folder --root <scene folder> --scene <scene name> --shot still`
+   Copy the frame in as `frame.png` and the references under `refs/`.
+3. **Prompt.** Write `prompt.txt` from the user's prompt. Keep their words and add what the model needs
+   to hold the layout, in this shape:
+   "Turn this blockout render into a finished photograph. Keep the composition, camera angle, lens and
+   the position and size of every object exactly as in the first image. Grey boxes are placeholders:
+   <what each one is, from the scene: `canvas ls`>. <their prompt>. <one line per reference: 'The woman
+   looks like the second image.'>"
+   Use the object names from `canvas ls` to say what the placeholders are (`house` → a house, `van` → a
+   van), never invent things the scene does not have unless the prompt asks for them.
+4. **Fill once per take**, each with a new seed:
+   ```bash
+   node <skill>/scripts/recipe.mjs fill <recipe.json> --out <folder>/take-7.json --image <uploaded frame> \
+     --prompt-file <folder>/prompt.txt --ratio 16:9 --resolution 2K --seed new --prefix blockout/<scene>/take-7
+   ```
+   References: add them to the filled copy as the recipe notes say (LoadImage + ImageBatch chain).
+5. **Run** every take's workflow (references/running.md: upload, submit, wait, download), all submitted at
+   once so they run side by side. Poll every 15 to 30 seconds.
+6. **Fill the takes** as each one lands: `canvas take <id> --file <downloaded image> --seed <seed>
+   --width <w> --height <h>`. The app copies the image into `<scene folder>/images/` and shows it at once.
+   A failed job: `canvas take <id> --fail "Comfy said the prompt was blocked"`.
+7. Save `<folder>/takes.json` with `{ prompt id, takes: [{ id, seed, job, file }], recipe, where, seconds }`,
+   then reply with one line.
+
+## Follow-ups that come as plain prompts
+
+- "More like this" in the app puts a take back in the prompt as a reference: same flow, one more reference.
+- "Use as a video reference" starts a normal render request (SKILL.md flow) with the take's path in it:
+  use that image as one of the render's reference images.
+- "Try again" on a failed take sends a new request for one take with the same frame, prompt and settings.

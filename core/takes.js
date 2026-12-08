@@ -1,0 +1,79 @@
+// Image mode takes: the images an image model made from the still camera's frame.
+// They live next to the scene, in <scene folder>/images/takes.json, not in the scene doc, so undo and
+// redo never drop a take or put one back to "generating". Pure functions, shared by the server and tests.
+
+import { IMAGE_ASPECTS, IMAGE_MODELS, IMAGE_SIZES, normStill } from './doc.js';
+
+/** A take's image, its blockout frame or a reference: a plain file name in the scene's images/ folder. */
+export const TAKE_FILE = /^[a-z0-9][\w.-]*\.(png|jpe?g|webp)$/i;
+const STATUS = ['pending', 'done', 'failed'];
+
+function fileName(f, what) {
+  const name = String(f || '').split(/[\\/]/).pop();
+  if (!TAKE_FILE.test(name)) throw new Error(`${what} must be a png, jpg or webp file name, got ${JSON.stringify(f)}`);
+  return name;
+}
+
+function find(takes, id) {
+  const t = takes.find((x) => x.id === id);
+  if (!t) throw new Error(`no take "${id}" (takes: ${takes.map((x) => x.id).join(', ') || 'none'})`);
+  return t;
+}
+
+/** The next free take id: take-1, take-2 ... (never reuses a deleted one's number while later ones exist). */
+export const nextTakeId = (takes) => `take-${Math.max(0, ...takes.map((t) => +(/^take-(\d+)$/.exec(t.id)?.[1] || 0))) + 1}`;
+
+/**
+ * Apply one change to the list of takes and return { takes, result }. The input is left untouched.
+ *   { op: 'add', prompt, model?, size?, aspect?, camera?, frame?, refs?, request?, at? }  → { id }
+ *   { op: 'update', id, file? | error? | status?, kept?, seen?, seed?, width?, height?, request? }
+ *   { op: 'remove', id }
+ */
+export function applyTake(list, op, defaults = {}) {
+  const takes = JSON.parse(JSON.stringify(Array.isArray(list) ? list : []));
+  if (op?.op === 'add') {
+    const prompt = String(op.prompt || '').trim();
+    if (!prompt) throw new Error('a take needs a prompt');
+    const id = op.id ? String(op.id) : nextTakeId(takes);
+    if (!/^[a-z0-9][\w-]*$/i.test(id)) throw new Error(`bad take id "${id}"`);
+    if (takes.some((t) => t.id === id)) throw new Error(`take "${id}" already exists`);
+    const pick = (v, ok, d) => (ok(v) ? v : d);
+    const take = {
+      id, prompt,
+      model: pick(op.model, (v) => !!IMAGE_MODELS[v], defaults.model || 'nano-banana-pro'),
+      size: pick(op.size, (v) => IMAGE_SIZES.includes(v), defaults.size || '2K'),
+      aspect: pick(op.aspect, (v) => IMAGE_ASPECTS.includes(v), defaults.aspect || '16:9'),
+      status: 'pending',
+      at: Number.isFinite(op.at) ? op.at : Date.now(),
+    };
+    if (op.camera) take.camera = normStill(op.camera);
+    if (op.frame) take.frame = fileName(op.frame, 'frame');
+    if (Array.isArray(op.refs) && op.refs.length) take.refs = op.refs.slice(0, 3).map((f) => fileName(f, 'reference'));
+    if (op.request) take.request = String(op.request);
+    takes.push(take);
+    return { takes, result: { id } };
+  }
+  if (op?.op === 'update') {
+    const t = find(takes, op.id);
+    if (op.status != null) { if (!STATUS.includes(op.status)) throw new Error(`status must be ${STATUS.join(', ')}`); t.status = op.status; if (op.status !== 'failed') delete t.error; }
+    if (op.file != null) { t.file = fileName(op.file, 'file'); t.status = 'done'; delete t.error; t.doneAt = Number.isFinite(op.at) ? op.at : Date.now(); }
+    if (op.error != null) { t.error = String(op.error).slice(0, 300) || 'failed'; t.status = 'failed'; }
+    if (op.kept != null) { if (op.kept) t.kept = true; else delete t.kept; }
+    if (op.seen != null) { if (op.seen) t.seen = true; else delete t.seen; }
+    if (op.request != null) t.request = String(op.request);
+    for (const k of ['seed', 'width', 'height']) if (op[k] != null) { if (!Number.isFinite(+op[k])) throw new Error(`${k} must be a number`); t[k] = +op[k]; }
+    return { takes, result: { id: t.id, status: t.status } };
+  }
+  if (op?.op === 'remove') {
+    const t = find(takes, op.id);
+    takes.splice(takes.indexOf(t), 1);
+    return { takes, result: { id: t.id } };
+  }
+  throw new Error(`unknown take op ${JSON.stringify(op?.op)} (add, update, remove)`);
+}
+
+/** One line per take, for `canvas takes`. */
+export function takeLine(t) {
+  const state = t.status === 'done' ? (t.file || 'done') : t.status === 'failed' ? `failed: ${t.error || ''}` : 'generating';
+  return `${t.id}${t.kept ? ' ★' : ''}  ${t.status === 'done' ? '' : '['}${state}${t.status === 'done' ? '' : ']'}  ${IMAGE_MODELS[t.model]?.label || t.model} · ${t.size} · ${t.aspect}  "${t.prompt.length > 70 ? `${t.prompt.slice(0, 69)}…` : t.prompt}"`;
+}

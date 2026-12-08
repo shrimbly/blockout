@@ -42,6 +42,7 @@ const fmtFps = (v) => String(+(+v).toFixed(3));
 export function mountTimeline(root, { viewport, exporter }) {
   // ---------- bar: play | camera | output ----------
   const playBtn = button({ icon: 'play', title: 'Play / pause (Space)', onClick: () => store.set({ playing: !store.state.playing }) });
+  playBtn.classList.add('tl-play');
   const timeNow = h('span');
   const timeDur = h('span.tl-faint');
   const timeEl = h('span.cc-mono.tl-time', {}, timeNow, timeDur);

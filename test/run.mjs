@@ -5,7 +5,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { createDoc, applyOps, migrate, PRIMITIVES, shotList, shotTimeline, PERSON_POSES, PERSON_JOINTS, objectHeight, parseJoints, describe } from '../core/doc.js';
+import { imageOf, createDoc, applyOps, migrate, PRIMITIVES, shotList, shotTimeline, PERSON_POSES, PERSON_JOINTS, objectHeight, parseJoints, describe } from '../core/doc.js';
+import { applyTake, nextTakeId, takeLine } from '../core/takes.js';
 import { shotBrief, briefText, describeMove, ratioOf, timelineBrief, timelineText } from '../core/brief.js';
 import { findSlots, fillRecipe, listRecipes, BUILTIN } from '../skills/blockout-render/scripts/recipe.mjs';
 import { bezier, sampleCamera, sampleObject, resolveEase, EASES, remapTime, fovToLens, lensToFov, isCut, sweep, splitEase, removeEasePoint, easeName, easeSegments, shudderOffset, lerpFstop } from '../core/curves.js';
@@ -873,7 +874,12 @@ test('render recipes: slots are found by node type, a fill never touches the rec
   assert.throws(() => findSlots({ nodes: [], links: [] }), /Export \(API\)/);
   assert.throws(() => fillRecipe({ a: { class_type: 'SaveVideo', inputs: { filename_prefix: 'x' } } }, { video: 'v.mp4' }), /no video slot/);
   assert.deepEqual(listRecipes(BUILTIN).map((x) => [x.name, x.images, !!x.notes]),
-    [['seedance-2.5-reference', 2, true], ['upscale-seedvr2-7b', 0, true], ['upscale-seedvr2-core', 0, true]]);
+    [['image-nano-banana-pro', 1, true], ['seedance-2.5-reference', 2, true], ['upscale-seedvr2-7b', 0, true], ['upscale-seedvr2-core', 0, true]]);
+  // image mode's recipe: the frame, the prompt, aspect, size and seed are all slots fill can set
+  const still = fillRecipe(JSON.parse(fs.readFileSync(path.join(BUILTIN, 'image-nano-banana-pro.json'), 'utf8')),
+    { images: ['frame.png'], prompt: 'A finished photo', ratio: '4:5', resolution: '4K', seed: 7 });
+  assert.deepEqual([still.workflow['1'].inputs.image, still.workflow['2'].inputs.prompt, still.workflow['2'].inputs.aspect_ratio, still.workflow['2'].inputs.resolution, still.workflow['2'].inputs.seed, still.warnings],
+    ['frame.png', 'A finished photo', '4:5', '4K', 7, []]);
   // the upscale recipes (/upscale): the video, the model and the save are found, and fill sets the model and size by hand
   for (const name of ['upscale-seedvr2-7b', 'upscale-seedvr2-core']) {
     const up = findSlots(JSON.parse(fs.readFileSync(path.join(BUILTIN, `${name}.json`), 'utf8')));
@@ -888,8 +894,90 @@ test('render recipes: slots are found by node type, a fill never touches the rec
   assert.equal(core['66:105'].inputs.value, true);
   assert.equal(fillRecipe(core, { video: 'in.mp4', set: { '66:52.unet_name': 'seedvr2_7b_sharp_int8_convrot.safetensors' } }).workflow['66:52'].inputs.unet_name, 'seedvr2_7b_sharp_int8_convrot.safetensors');
   // the recipe ships the full prompt it was made from, as the example every new prompt is adapted from
-  const example = fs.readFileSync(listRecipes(BUILTIN)[0].example, 'utf8');
+  const example = fs.readFileSync(listRecipes(BUILTIN).find((r) => r.example).example, 'utf8');
   assert.ok(example.length > 4500 && /^References: /.test(example) && /\n9\.63–10\.5s: /.test(example) && !/\[[A-Z][A-Z _-]+\]/.test(example));
+});
+
+test('image mode: the image op keeps the still settings, and takes live outside the doc', () => {
+  const doc = createDoc();
+  assert.equal(doc.image, undefined); // added the first time it is used
+  assert.deepEqual(imageOf(doc), { aspect: '16:9', model: 'nano-banana-pro', size: '2K', count: 1, grid: false, camera: null });
+  const cam = { position: [1, 2, 3], target: [0, 1, 0], fov: 40, roll: 5, fstop: 2.8 };
+  let { doc: d } = applyOps(doc, { op: 'image', aspect: '4:5', model: 'nano-banana-2', size: '4K', count: 4, grid: true, camera: cam });
+  assert.deepEqual(imageOf(d), { aspect: '4:5', model: 'nano-banana-2', size: '4K', count: 4, grid: true, camera: cam });
+  assert.deepEqual(migrate(JSON.parse(JSON.stringify(d))).image, d.image); // survives a save and load
+  d = applyOps(d, { op: 'image', camera: null }).doc;
+  assert.equal(imageOf(d).camera, null);
+  assert.throws(() => applyOps(d, { op: 'image', aspect: '2.39:1' }), /aspect must be one of/);
+  assert.throws(() => applyOps(d, { op: 'image', count: 3 }), /count/);
+  assert.throws(() => applyOps(d, { op: 'image', model: 'dall-e' }), /model must be one of/);
+  assert.throws(() => applyOps(d, { op: 'image', camera: { position: [0, 0, 0] } }), /target|fov/);
+  // takes: add, fill, fail, keep, remove; the list given is never changed
+  let takes = [];
+  let r = applyTake(takes, { op: 'add', prompt: ' golden hour ', aspect: '4:5', frame: 'frame-1.png', refs: ['a.png'], camera: cam });
+  assert.deepEqual([takes.length, r.result.id, r.takes[0].status, r.takes[0].prompt, r.takes[0].aspect, r.takes[0].model], [0, 'take-1', 'pending', 'golden hour', '4:5', 'nano-banana-pro']);
+  takes = r.takes;
+  takes = applyTake(takes, { op: 'add', prompt: 'b' }).takes;
+  assert.equal(nextTakeId(takes), 'take-3');
+  takes = applyTake(takes, { op: 'update', id: 'take-1', file: 'take-1-abc.png', seed: 9, width: 1600, height: 2000 }).takes;
+  takes = applyTake(takes, { op: 'update', id: 'take-2', error: 'content filtered' }).takes;
+  takes = applyTake(takes, { op: 'update', id: 'take-1', kept: true }).takes;
+  assert.deepEqual(takes.map((t) => [t.id, t.status, t.file || t.error, t.kept || false]), [['take-1', 'done', 'take-1-abc.png', true], ['take-2', 'failed', 'content filtered', false]]);
+  assert.match(takeLine(takes[0]), /^take-1 ★  take-1-abc\.png  Nano Banana Pro · 2K · 4:5  "golden hour"/);
+  assert.throws(() => applyTake(takes, { op: 'update', id: 'take-1', file: '../../etc/passwd' }), /png, jpg or webp/);
+  assert.throws(() => applyTake(takes, { op: 'add', prompt: '' }), /needs a prompt/);
+  assert.throws(() => applyTake(takes, { op: 'remove', id: 'take-9' }), /no take "take-9"/);
+  takes = applyTake(takes, { op: 'remove', id: 'take-1' }).takes;
+  assert.deepEqual(takes.map((t) => t.id), ['take-2']);
+  assert.equal(nextTakeId(takes), 'take-3');
+});
+
+test('image mode over HTTP: Generate opens takes, the agent fills them, and pending takes hold the session', async () => {
+  const os = await import('node:os');
+  const { spawn, execFileSync } = await import('node:child_process');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'canvas-image-'));
+  const port = 5389;
+  const srv = spawn(process.execPath, [path.join(ROOT, 'bin/canvas.mjs'), 'serve', '--scene', path.join(dir, 'scene.json'), '--port', String(port)], { stdio: 'ignore' });
+  const base = `http://127.0.0.1:${port}`;
+  for (let i = 0; i < 50; i++) { try { await fetch(`${base}/api/status`); break; } catch { await new Promise((r) => setTimeout(r, 100)); } }
+  const cli = (...args) => execFileSync(process.execPath, [path.join(ROOT, 'bin/canvas.mjs'), ...args], { env: { ...process.env, CANVAS_PORT: String(port) }, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+  const post = async (url, body) => (await fetch(base + url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })).json();
+  // a 1×1 png
+  const png = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+  try {
+    assert.match(cli('image', '--aspect', '9:16', '--count', '2'), /9:16/);
+    assert.equal(JSON.parse(fs.readFileSync(path.join(dir, 'scene.json'), 'utf8')).image.aspect, '9:16');
+    const frame = await post('/api/image/file', { data: png, name: 'frame' });
+    assert.ok(frame.ok && /^frame-[0-9a-f]{8}\.png$/.test(frame.file) && fs.existsSync(path.join(dir, 'images', frame.file)));
+    const ids = [];
+    for (let i = 0; i < 2; i++) ids.push((await post('/api/takes', { op: 'add', prompt: 'a red coat', aspect: '9:16', frame: frame.file, source: 'ui' })).result.id);
+    assert.deepEqual(ids, ['take-1', 'take-2']);
+    // a request that names a frame outside images/ is refused
+    assert.equal((await post('/api/prompt', { text: 'x', image: { takes: ids, frame: '../scene.json' } })).ok, false);
+    const sent = await post('/api/prompt', { text: 'Generate images from this frame with ComfyUI (blockout-render skill, image mode). a red coat',
+      image: { takes: ids, frame: frame.file, prompt: 'a red coat', model: 'nano-banana-pro', size: '2K', aspect: '9:16' } });
+    assert.ok(sent.ok);
+    const got = cli('wait', '--timeout', '1');
+    assert.match(got, /image request from image mode: 2 takes \(take-1, take-2\), model nano-banana-pro, 2K, aspect 9:16/);
+    assert.match(got, new RegExp(`images attached.*${frame.file}`));
+    assert.equal((await (await fetch(`${base}/api/status`)).json()).jobs, 1); // the open takes are a running job
+    const out = path.join(dir, 'made.png');
+    fs.writeFileSync(out, Buffer.from(png.split(',')[1], 'base64'));
+    assert.match(cli('take', 'take-1', '--file', out, '--seed', '5'), /take-1 done/);
+    assert.match(cli('take', 'take-2', '--fail', 'blocked'), /failed/);
+    const { takes } = await (await fetch(`${base}/api/takes`)).json();
+    assert.deepEqual(takes.map((t) => [t.status, t.request === sent.prompt.id]), [['done', true], ['failed', true]]);
+    assert.ok(fs.existsSync(path.join(dir, 'images', takes[0].file)) && takes[0].seed === 5);
+    assert.equal((await (await fetch(`${base}/api/status`)).json()).jobs, 0);
+    assert.equal((await fetch(`${base}/images/${takes[0].file}`)).status, 200);
+    // undo never touches takes
+    await post('/api/undo', {});
+    assert.equal((await (await fetch(`${base}/api/takes`)).json()).takes.length, 2);
+    assert.match(cli('take', 'take-1', '--keep'), /kept/);
+    assert.match(cli('takes'), /take-1 ★/);
+    cli('take', 'take-2', '--rm');
+    assert.deepEqual(JSON.parse(cli('takes', '--json')).takes.map((t) => t.id), ['take-1']);
+  } finally { srv.kill(); }
 });
 
 test('say --attach: a reply carries a video, served with byte ranges so it can be played and seeked', async () => {

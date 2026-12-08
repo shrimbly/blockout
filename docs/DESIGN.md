@@ -18,7 +18,9 @@ no matter who (or which agent) builds it.
    the CLI. If an op does not exist yet, add it to `core/doc.js` first and a CLI flag in `bin/canvas.mjs`.
 4. **Agent parity.** Anything a control can do, the agent can do from the CLI, and vice versa.
 5. **Quiet by default.** Grey surfaces, one accent colour, no icons without a tooltip, no animation
-   longer than 160 ms.
+   longer than 160 ms. The one exception is the switch between video and image mode (app/imagemode.js):
+   the timeline folds into the image dock in 420 ms and back in 340 ms, on `--cc-ease`, with the frame and
+   the camera moving on the same curve. Reduced motion swaps them with a 120 ms fade.
 
 ## Tokens (`app/ui/tokens.css`)
 

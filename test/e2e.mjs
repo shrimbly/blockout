@@ -1214,7 +1214,7 @@ try {
   await page.evaluate(() => window.canvas.store.set({ selection: 'chip' }));
   await page.waitForTimeout(150);
   ok(await page.evaluate(() => !!document.querySelector('.sel-box .tl-objkey:not([hidden])')), 'the object chip carries its Key button');
-  await page.hover('.tl-bar > .cc-btn:first-child');
+  await page.hover('.tl-bar > .tl-play');
   await page.waitForTimeout(100);
   ok(await page.evaluate(() => !document.querySelector('.tl-playmenu').hidden), 'hovering Play shows Loop and Play all');
   const loop0 = await page.evaluate(() => window.canvas.store.state.loop);
@@ -1289,6 +1289,33 @@ try {
   ok(JSON.parse(await page.evaluate(() => localStorage.getItem('cc-panel-sizes'))).chat === Math.round(ch1.w), 'panel sizes are remembered');
   await page.dblclick('.cc-resize--top'); await page.dblclick('.cc-resize--left'); await page.waitForTimeout(250);
   ok((await rect('#timeline')).h === tl0.h && (await rect('#prompt')).w === ch0.w, 'double-clicking a handle resets it');
+  // --- image mode: the timeline folds into the image dock, the frame takes the image's aspect, a take opens in the frame ---
+  await page.evaluate(() => window.canvas.store.set({ view: 'free' }));
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('i');
+  await page.waitForTimeout(700);
+  const im = await page.evaluate(() => ({ mode: window.canvas.store.state.mode, tl: getComputedStyle(document.getElementById('timeline')).display, dock: !document.getElementById('imagedock').hidden, f: window.canvas.viewport.shotFrame }));
+  ok(im.mode === 'image' && im.tl === 'none' && im.dock && im.f && Math.abs(im.f.w / im.f.h - 16 / 9) < 0.02, 'I switches to image mode: the timeline goes, the dock shows, the frame is 16:9');
+  const dockTop = (await rect('#imagedock')).y;
+  ok(im.f.y + im.f.h < dockTop, 'the frame stays above the image dock');
+  await page.click('.imgd-aspect'); await page.click('.imgm-item:has-text("4:5")'); await page.waitForTimeout(700);
+  const f45 = await page.evaluate(() => window.canvas.viewport.shotFrame);
+  ok(Math.abs(f45.w / f45.h - 0.8) < 0.02, 'picking 4:5 reframes the still');
+  await page.fill('.imgc-input', 'a red coat at dusk');
+  await page.click('.imgc-go');
+  await page.waitForSelector('.imgd-take.is-pending', { timeout: 10000 });
+  const takes = await (await fetch(`http://127.0.0.1:${PORT}/api/takes`)).json();
+  ok(takes.takes.length === 1 && takes.takes[0].aspect === '4:5' && takes.takes[0].request, 'Generate opens a take and sends the request');
+  const tk = takes.takes[0];
+  await fetch(`http://127.0.0.1:${PORT}/api/take/file?id=${tk.id}&name=out.png`, { method: 'POST', body: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64') });
+  await page.waitForSelector('.imgd-take.is-new img', { timeout: 5000 });
+  await page.click('.imgd-take');
+  ok(await page.isVisible('.take-view .tv-take') && /TAKE 1/.test(await page.textContent('.frame-cap--l')), 'a finished take opens in the frame with its caption');
+  await page.keyboard.press('Escape');
+  ok(await page.isHidden('.take-view'), 'Esc goes back to the live camera');
+  await page.keyboard.press('i');
+  await page.waitForTimeout(700);
+  ok(await page.evaluate(() => window.canvas.store.state.mode === 'video' && getComputedStyle(document.getElementById('timeline')).display !== 'none' && document.getElementById('imagedock').hidden), 'I again brings the timeline back');
   ok(errors.length === 0, `no page errors${errors.length ? `: ${errors.join(' | ')}` : ''}`);
 } finally {
   await browser.close();

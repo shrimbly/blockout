@@ -7,7 +7,8 @@ import { TransformControls } from 'three/addons/controls/TransformControls.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { clone as cloneSkinned } from 'three/addons/utils/SkeletonUtils.js';
 import { buildGeometry } from './geometry.js';
-import { isCut, sampleCamera, sampleObject, remapTime, fovToLens, lensToFov, fmtFstop } from '/core/curves.js';
+import { isCut, sampleCamera, sampleObject, remapTime, fovToLens, lensToFov, fmtFstop, bezier } from '/core/curves.js';
+import { imageOf, aspectOf } from '/core/doc.js';
 import { Dof } from './dof.js';
 import { store } from './store.js';
 import { toast } from './ui/kit.js';
@@ -65,6 +66,7 @@ export class Viewport {
       if (c.gizmo) this.gizmo.setMode(store.state.gizmo);
       if (c.key) this._rebuildPath();
       if (c.chat || c.beside) this.layout();
+      if (c.mode) { this._showHelpers(); this.layout(); }
     });
   }
 
@@ -428,44 +430,123 @@ export class Viewport {
   // ---------- layout ----------
   layout() {
     const W = innerWidth, H = innerHeight;
-    const shot = store.state.view === 'shot' && !!store.doc;
+    // Image mode frames a still through the free camera: the same frame and overscan as shot view, at the
+    // image's aspect ratio, kept clear of the image dock instead of the timeline (app/imagemode.js).
+    const image = store.state.mode === 'image' && !!store.doc;
+    const shot = (store.state.view === 'shot' || image) && !!store.doc;
+    const frameCam = image ? this.freeCam : this.shotCam;
     // The canvas always fills the window. In shot view the shot frame is a rect inside it, kept clear of
     // the floating UI, and the shot camera's projection is widened past that rect (a view offset), so the
     // frame shows exactly the shot and the rest of the window shows the overscan around it.
     Object.assign(this.stage.style, { left: '0px', top: '0px', width: `${W}px`, height: `${H}px` });
     this.stage.classList.toggle('is-shot', shot);
     this.renderer.setSize(W, H, true);
-    this.freeCam.aspect = W / H; this.freeCam.updateProjectionMatrix();
+    this.freeCam.aspect = W / H;
     this.shotCam.aspect = store.doc ? store.doc.meta.width / store.doc.meta.height : W / H;
-    this.frameEl.hidden = !shot;
+    if (image) { const [aw_, ah_] = aspectOf(imageOf(store.doc).aspect); this.freeCam.aspect = aw_ / ah_; }
+    this.frameEl.hidden = !shot && !this.frameTween;
+    this.frameEl.classList.toggle('is-image', image);
     if (shot) {
-      const A = this.shotCam.aspect;
+      const A = frameCam.aspect;
       const chatW = document.getElementById('prompt')?.offsetWidth || 0; // the chat panel can be dragged wider or narrower
       const right = store.state.chat ? (chatW && chatW < W / 2 ? chatW + 24 : SAFE.chat) : SAFE.side;
       const tl = document.getElementById('timeline'); // the timeline grows with the audio lane
-      const bottom = tl ? Math.max(SAFE.bottom, innerHeight - tl.getBoundingClientRect().top + 12) : SAFE.bottom;
+      const dock = image && document.getElementById('imagedock');
+      const bottom = dock ? dock.offsetHeight + 12 + SAFE.gap : tl ? Math.max(SAFE.bottom, innerHeight - tl.getBoundingClientRect().top + 12) : SAFE.bottom;
       // a video with an original to compare (an upscale) gets a Wipe / Beside shot switch under the pair
       const below = store.state.beside?.compare ? 40 : 0;
       const aw = W - SAFE.side - right, ah = H - SAFE.top - bottom - below;
       const V = store.state.beside?.aspect; // a chat video beside the frame: the two the same height, centred together
       const pw = V ? A + V : A, gap = V ? SAFE.gap : 0;
       let h = Math.min(ah, (aw - gap) / pw);
-      const w = h * A;
-      const x = SAFE.side + (aw - h * pw - gap) / 2, y = SAFE.top + (ah - h) / 2;
+      let w = h * A;
+      let x = SAFE.side + (aw - h * pw - gap) / 2, y = SAFE.top + (ah - h) / 2;
       this.besideRect = V ? { x: x + w + gap, y, w: h * V, h } : null;
       this.switchAt = below ? { x: x + (h * pw + gap) / 2, y: y + h + 8 } : null;
+      this.frameTarget = { x, y, w, h };
+      ({ x, y, w, h } = this._tweenFrame({ x, y, w, h }));
       this.shotFrame = { x, y, w, h };
       Object.assign(this.frameEl.style, { left: `${x}px`, top: `${y}px`, width: `${w}px`, height: `${h}px` });
       // the frame is the camera's full view; the window is that view extended on every side
-      this.shotCam.setViewOffset(w, h, -x, -y, W, H);
+      frameCam.setViewOffset(w, h, -x, -y, W, H);
+      (image ? this.shotCam : this.freeCam).clearViewOffset();
     } else {
+      // leaving a frame (image mode back to free view): it opens out to the whole window, then goes
+      const full = { x: 0, y: 0, w: W, h: H };
+      this.frameTarget = full;
+      const r = this._tweenFrame(full);
       this.shotFrame = null;
       this.besideRect = null;
       this.switchAt = null;
       this.shotCam.clearViewOffset();
+      if (this.frameTween) {
+        Object.assign(this.frameEl.style, { left: `${r.x}px`, top: `${r.y}px`, width: `${r.w}px`, height: `${r.h}px` });
+        this.freeCam.aspect = r.w / r.h;
+        this.freeCam.setViewOffset(r.w, r.h, -r.x, -r.y, W, H);
+      } else this.freeCam.clearViewOffset();
     }
+    this.freeCam.updateProjectionMatrix();
     this.shotCam.updateProjectionMatrix();
     this.onLayout?.(this);
+  }
+
+  // camera paths and frustums: free view only, never in image mode, and back only once the frame has opened out
+  _showHelpers() { this.helpers.visible = store.state.view === 'free' && store.state.mode !== 'image' && !this.frameTween; }
+
+  /** Animate the frame from where it is now to its next place (image mode on and off): call before the change. */
+  animateFrame(ms = 420) {
+    const W = innerWidth, H = innerHeight;
+    const from = this.shotFrame ? { ...this.shotFrame } : { x: 0, y: 0, w: W, h: H };
+    if (matchMedia('(prefers-reduced-motion: reduce)').matches) { this.frameTween = null; return; }
+    this.frameTween = { from, start: performance.now(), ms };
+  }
+
+  // the frame rect while it moves: the app's ease (--cc-ease, cubic-bezier(0.2, 0, 0, 1))
+  _tweenFrame(to) {
+    const tw = this.frameTween;
+    if (!tw) return to;
+    const u = Math.min(1, (performance.now() - tw.start) / tw.ms);
+    if (u >= 1) { this.frameTween = null; this._showHelpers(); requestAnimationFrame(() => this.layout()); return to; }
+    const k = bezier([0.2, 0, 0, 1], u);
+    const f = tw.from;
+    return { x: f.x + (to.x - f.x) * k, y: f.y + (to.y - f.y) * k, w: f.w + (to.w - f.w) * k, h: f.h + (to.h - f.h) * k };
+  }
+
+  /** Glide the free camera to a pose ({ position, target, fov, roll?, fstop? }), as image mode switches cameras. */
+  glideTo(pose, ms = 420) {
+    if (!pose) return;
+    const from = { position: this.freeCam.position.clone(), target: this.freeOrbit.target.clone(), fov: this.freeCam.fov, roll: this.freeRoll || 0 };
+    this.freeFstop = pose.fstop || null;
+    if (ms <= 0 || matchMedia('(prefers-reduced-motion: reduce)').matches) { this._setFree(pose); return; }
+    this.glide = { from, to: pose, start: performance.now(), ms };
+    this.aim = null;
+  }
+
+  _setFree(p) {
+    this.freeCam.position.fromArray(p.position);
+    this.freeOrbit.target.fromArray(p.target);
+    this.setFreeFov(p.fov);
+    this.freeRoll = p.roll || 0;
+    this.freeOrbit.update();
+  }
+
+  _stepGlide() {
+    const g = this.glide;
+    if (!g) return;
+    const u = Math.min(1, (performance.now() - g.start) / g.ms);
+    const k = bezier([0.2, 0, 0, 1], u);
+    const lerp3 = (a, b) => new THREE.Vector3().fromArray(b).sub(a).multiplyScalar(k).add(a);
+    this.freeCam.position.copy(lerp3(g.from.position, g.to.position));
+    this.freeOrbit.target.copy(lerp3(g.from.target, g.to.target));
+    this.setFreeFov(g.from.fov + (g.to.fov - g.from.fov) * k);
+    this.freeRoll = g.from.roll + ((g.to.roll || 0) - g.from.roll) * k;
+    this.freeOrbit.update();
+    if (u >= 1) { this.glide = null; store.emit('state', { lens: true }); }
+  }
+
+  /** The free camera's pose, for image mode to keep (its own still camera, apart from video's free view). */
+  freePose() {
+    return { position: this.freeCam.position.toArray().map(r3), target: this.freeOrbit.target.toArray().map(r3), fov: Math.round(this.freeCam.fov * 1000) / 1000, roll: Math.round((this.freeRoll || 0) * 100) / 100, ...(this.freeFstop ? { fstop: this.freeFstop } : {}) };
   }
 
   _applyView() {
@@ -485,7 +566,7 @@ export class Viewport {
     this.freeOrbit.enabled = !shot;
     this.shotOrbit.enabled = shot;
     this.gizmo.camera = this.activeCam;
-    this.helpers.visible = !shot;
+    this.helpers.visible = !shot && store.state.mode !== 'image';
     store.set({ camDirty: false });
     this.layout();
   }
@@ -829,6 +910,8 @@ export class Viewport {
     this.poseObjects(time);
     this._stepAim();
     this._stepFly();
+    this._stepGlide();
+    if (this.frameTween) this.layout();
     // shot camera follows the timeline unless the user is hand-framing it
     if (!(view === 'shot' && camDirty)) this.poseCamera(this.shotCam, time, view === 'shot' ? this.shotOrbit : null);
     if (view === 'free') {
