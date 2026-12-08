@@ -186,10 +186,13 @@ export function mountImageMode({ viewport, beside, compare, chat }) {
     const cam = settings().camera, key = poseKey(cam);
     if (!key || key === savedStill) return;
     savedStill = key;
-    if (key !== poseKey(viewport.freePose())) { clearTimeout(stillTimer); viewport.glideTo(cam, reduced() ? 0 : 240); }
+    if (key !== poseKey(viewport.freePose())) { clearTimeout(stillTimer); viewport.glideTo(cam, reduced() ? 0 : 240); reconciling = viewport.glide && { cam, key, glide: viewport.glide }; }
   }
   // a still camera set by someone else that hasn't been applied yet (it landed mid-switch or mid-glide)
+  let reconciling = null; // the camera reconcileStill is gliding to: still pending until the glide ends
   function pendingStill() {
+    if (reconciling && viewport.glide === reconciling.glide) return reconciling;
+    reconciling = null;
     const cam = settings().camera, key = poseKey(cam);
     return key && key !== savedStill ? { cam, key } : null;
   }
@@ -197,7 +200,7 @@ export function mountImageMode({ viewport, beside, compare, chat }) {
   function settleStill() {
     const p = pendingStill();
     if (!p) return;
-    savedStill = p.key; clearTimeout(stillTimer);
+    savedStill = p.key; clearTimeout(stillTimer); reconciling = null;
     viewport.glideTo(p.cam, 0);
   }
   let lastPose = '';
@@ -309,19 +312,16 @@ export function mountImageMode({ viewport, beside, compare, chat }) {
         ids.push(r.result.id);
       }
       // the takes are removed only when the server says it did not queue the request. When the answer is lost
-      // the server may still have queued it: it marks each queued take with its request, so ask the server and
-      // leave those takes generating; only takes no request reached are marked failed (Try again resends)
+      // the server may still have queued it, or may queue it later: the takes are marked failed as "unsent",
+      // which the server ignores for a take its request reached and undoes if the request arrives after
       let res;
       try { res = await store.post('/api/prompt', {
         text: IMAGE_REQUEST + prompt,
         context: { view: 'image', time: +store.state.time.toFixed(3), camera: { ...camera, view: 'image' } },
         image: { takes: ids, frame, refs: refFiles, prompt, model, size, aspect },
       }); } catch (e) {
-        const sent = ids.slice(); ids.length = 0;
-        const now = await fetch('/api/takes').then((r) => r.json()).then((j) => j.takes || []).catch(() => null);
-        const queued = now ? sent.filter((id) => now.find((t) => t.id === id)?.request) : [];
-        if (now && queued.length === sent.length) { toast('Sent. Your agent is on it.', { ms: 3000 }); return; }
-        for (const id of sent) if (!queued.includes(id)) store.post('/api/takes', { op: 'update', id, error: 'The request may not have reached your agent', source: 'ui' }).catch(() => {});
+        for (const id of ids) store.post('/api/takes', { op: 'update', id, error: 'The request may not have reached your agent', unsent: true, source: 'ui' }).catch(() => {});
+        ids.length = 0;
         throw e;
       }
       if (!res.ok) throw new Error(res.error || 'could not send');

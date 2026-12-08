@@ -947,6 +947,17 @@ test('image mode: the image op keeps the still settings, and takes live outside 
   assert.deepEqual([done[0].status, done[0].file, done[0].error, done[0].kept], ['done', 'take-1-a.png', undefined, true]);
   assert.equal(applyTake(done, { op: 'update', id: 'take-1', status: 'pending' }).takes[0].status, 'done');
   assert.equal(applyTake(done, { op: 'update', id: 'take-1', file: 'take-1-b.png' }).takes[0].file, 'take-1-b.png');
+  // a lost send: the "unsent" failure is ignored once the request reached the take, and undone if it arrives after
+  const UNSENT = { op: 'update', id: 'take-1', error: 'may not have reached', unsent: true };
+  let sent = applyTake(applyTake([], { op: 'add', prompt: 'e' }).takes, { op: 'update', id: 'take-1', request: 'p1' }).takes;
+  assert.equal(applyTake(sent, UNSENT).takes[0].status, 'pending');
+  let late = applyTake(applyTake([], { op: 'add', prompt: 'e' }).takes, UNSENT).takes;
+  assert.deepEqual([late[0].status, late[0].unsent], ['failed', true]);
+  late = applyTake(late, { op: 'update', id: 'take-1', request: 'p1' }).takes;
+  assert.deepEqual([late[0].status, late[0].error, late[0].unsent], ['pending', undefined, undefined]);
+  // an ordinary failure from the agent is not undone by a request
+  let real = applyTake(applyTake([], { op: 'add', prompt: 'e' }).takes, { op: 'update', id: 'take-1', error: 'filtered' }).takes;
+  assert.equal(applyTake(real, { op: 'update', id: 'take-1', request: 'p2' }).takes[0].status, 'failed');
 });
 
 test('image mode over HTTP: Generate opens takes, the agent fills them, and pending takes hold the session', async () => {

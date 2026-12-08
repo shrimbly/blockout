@@ -29,7 +29,7 @@ export const nextTakeId = (takes, last = 0) => `take-${Math.max(last, 0, ...take
  * Apply one change to the list of takes and return { takes, result, last }. The input is left untouched.
  * last: the highest take number given out so far (pass it back in next time).
  *   { op: 'add', prompt, model?, size?, aspect?, camera?, frame?, refs?, request?, at? }  → { id }
- *   { op: 'update', id, file? | error? | status?, kept?, seen?, seed?, width?, height?, request? }
+ *   { op: 'update', id, file? | error? (unsent?) | status?, kept?, seen?, seed?, width?, height?, request? }
  *   { op: 'remove', id }
  */
 export function applyTake(list, op, defaults = {}, last = 0) {
@@ -65,9 +65,13 @@ export function applyTake(list, op, defaults = {}, last = 0) {
     if (t.status === 'done' && op.file == null && (op.error != null || op.status != null)) {
       op = { ...op }; delete op.error; delete op.status;
     }
+    // unsent: the app lost the answer to its request and can't tell whether it arrived. The failure applies only
+    // while no request has reached the take; a request arriving after it puts the take back to generating.
+    if (op.unsent && t.request) { op = { ...op }; delete op.error; delete op.status; delete op.unsent; }
+    if (op.request != null && t.unsent) { delete t.unsent; if (t.status === 'failed') { t.status = 'pending'; delete t.error; } }
     if (op.status != null) { if (!STATUS.includes(op.status)) throw new Error(`status must be ${STATUS.join(', ')}`); t.status = op.status; if (op.status !== 'failed') delete t.error; }
-    if (op.file != null) { t.file = fileName(op.file, 'file'); t.status = 'done'; delete t.error; t.doneAt = Number.isFinite(op.at) ? op.at : Date.now(); }
-    if (op.error != null) { t.error = String(op.error).slice(0, 300) || 'failed'; t.status = 'failed'; }
+    if (op.file != null) { t.file = fileName(op.file, 'file'); t.status = 'done'; delete t.error; delete t.unsent; t.doneAt = Number.isFinite(op.at) ? op.at : Date.now(); }
+    if (op.error != null) { t.error = String(op.error).slice(0, 300) || 'failed'; t.status = 'failed'; if (op.unsent) t.unsent = true; }
     if (op.kept != null) { if (op.kept) t.kept = true; else delete t.kept; }
     if (op.seen != null) { if (op.seen) t.seen = true; else delete t.seen; }
     if (op.request != null) t.request = String(op.request);

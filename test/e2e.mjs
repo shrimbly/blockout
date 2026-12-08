@@ -1329,6 +1329,16 @@ try {
   ok(await page.isVisible('.take-view .tv-take') && /TAKE 1/.test(await page.textContent('.frame-cap--l')), 'a finished take opens in the frame with its caption');
   await page.keyboard.press('Escape');
   ok(await page.isHidden('.take-view'), 'Esc goes back to the live camera');
+  // Generate during the reconcile glide itself (the agent's camera is being glided to) also uses that camera
+  await page.waitForTimeout(400);
+  await page.evaluate(() => { window.canvas.viewport.glideTo({ position: [9, 3, 9], target: [0, 1, 0], fov: 50 }, 0); });
+  await fetch(`http://127.0.0.1:${PORT}/api/op`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ops: { op: 'image', camera: { position: [6, 2, 4], target: [0, 1, 0], fov: 40 } } }) });
+  await page.waitForFunction(() => window.canvas.viewport.glide);
+  await page.fill('.imgc-input', 'mid reconcile');
+  await page.click('.imgc-go');
+  let t2;
+  for (let i = 0; i < 50 && !t2; i++) { t2 = (await (await fetch(`http://127.0.0.1:${PORT}/api/takes`)).json()).takes.find((t) => t.prompt === 'mid reconcile'); if (!t2) await page.waitForTimeout(100); }
+  ok(t2 && Math.abs(t2.camera.position[0] - 6) < 0.05 && Math.abs(t2.camera.position[2] - 4) < 0.05, `Generate during the reconcile glide uses the agent's camera (${t2?.camera.position.join(',')})`);
   // leaving image mode while the agent's still camera waits for a glide keeps that camera
   await page.evaluate(() => window.canvas.viewport.glideTo({ position: [9, 3, 9], target: [0, 1, 0], fov: 50 }, 3000));
   await fetch(`http://127.0.0.1:${PORT}/api/op`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ops: { op: 'image', camera: { position: [3, 2, 7], target: [0, 1, 0], fov: 40 } } }) });
