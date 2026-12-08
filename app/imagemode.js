@@ -372,6 +372,9 @@ export function mountImageMode({ viewport, beside, compare, chat }) {
     const list = store.takes;
     stripEmpty.hidden = !!list.length;
     const atEnd = strip.scrollLeft + strip.clientWidth >= strip.scrollWidth - 8;
+    // focus inside the strip survives the re-render: the same take's new button, else the first, else Capture
+    const had = strip.contains(document.activeElement) ? document.activeElement : null;
+    const hadTake = had?.closest('.imgd-take')?.dataset.take, hadAdd = !!had?.classList.contains('imgd-add');
     strip.replaceChildren(...list.map((t) => {
       const [a, b] = aspectOf(t.aspect);
       const w = Math.round(Math.max(30, Math.min(104, 48 * a / b)));
@@ -390,6 +393,10 @@ export function mountImageMode({ viewport, beside, compare, chat }) {
       return h(`div.imgd-take${cls}`, { role: 'listitem', 'data-take': t.id, style: { width: `${w}px` } }, open, add);
     }));
     if (atEnd) strip.scrollLeft = strip.scrollWidth;
+    if (had && !openId) {
+      const tile = [...strip.querySelectorAll('.imgd-take')].find((x) => x.dataset.take === hadTake);
+      (tile?.querySelector(hadAdd ? '.imgd-add' : '.imgd-open') || strip.querySelector('.imgd-open') || captureBtn).focus({ preventScroll: true });
+    }
     clearInterval(tickTimer);
     if (list.some((t) => t.status === 'pending')) tickTimer = setInterval(() => {
       for (const c of strip.querySelectorAll('.imgd-clock')) c.textContent = clock(Date.now() - +c.dataset.at);
@@ -456,7 +463,7 @@ export function mountImageMode({ viewport, beside, compare, chat }) {
     if (!openId && was) {
       // the strip re-renders, so the opener is a new button: focus its replacement, or the strip if it's gone
       const tile = lastFocusTake && [...strip.querySelectorAll('.imgd-take')].find((x) => x.dataset.take === lastFocusTake);
-      const to = tile?.querySelector('.imgd-open') || (lastFocus?.isConnected ? lastFocus : strip.querySelector('.imgd-open'));
+      const to = tile?.querySelector('.imgd-open') || (lastFocus?.isConnected ? lastFocus : strip.querySelector('.imgd-open') || captureBtn);
       to?.focus?.({ preventScroll: true });
       lastFocus = lastFocusTake = null;
     }
@@ -601,8 +608,9 @@ export function mountImageMode({ viewport, beside, compare, chat }) {
       const scope = [...tvCard.querySelectorAll('button, a[href], [tabindex="0"]'), ...(takeMenu.hidden ? [] : takeMenu.querySelectorAll('button'))]
         .filter((x) => !x.disabled && x.getClientRects().length);
       if (!scope.length) return stop();
+      // move focus ourselves on every Tab: the menu is mounted elsewhere in the DOM, so native order would leave
       const i = scope.indexOf(document.activeElement);
-      if (i < 0 || (e.shiftKey && i === 0) || (!e.shiftKey && i === scope.length - 1)) { stop(); scope[e.shiftKey ? scope.length - 1 : 0].focus(); }
+      stop(); scope[i < 0 ? (e.shiftKey ? scope.length - 1 : 0) : (i + (e.shiftKey ? -1 : 1) + scope.length) % scope.length].focus();
       return;
     }
     if (openId && e.target === tvGrip && ['arrowleft', 'arrowright', 'arrowup', 'arrowdown', 'home', 'end'].includes(k)) return; // the compare slider
