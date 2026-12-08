@@ -797,6 +797,7 @@ body.chat-open .imgdock { right: calc(var(--chat-right, 352px) + 12px); }
 .tv-line[hidden] { display: none; }
 .tv-grip { position: absolute; top: 50%; left: 0; transform: translate(-50%, -50%); display: flex; align-items: center; justify-content: center; width: 26px; height: 26px; border-radius: 50%; background: #fff; color: #1c1c1a; box-shadow: 0 1px 4px rgba(0, 0, 0, .3); cursor: ew-resize; }
 .tv-grip svg { width: 9px; height: 9px; margin: 0 -2px; }
+.tv-grip:focus-visible { outline: 2px solid #fff; outline-offset: 3px; }
 .tv-lab { position: absolute; top: 8px; padding: 2px 7px; border-radius: 4px; background: rgba(20, 20, 18, .55); color: #fff; font-size: var(--cc-size-sm); pointer-events: none; }
 .tv-lab--a { left: 8px; }
 .tv-lab--b { right: 8px; }

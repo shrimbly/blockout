@@ -6,7 +6,7 @@
 //
 //   node recipe.mjs list [--root <scene folder>]          built-in recipes and the user's own
 //   node recipe.mjs slots <workflow.json> [--json]        the slots found in a workflow
-//   node recipe.mjs fill <workflow.json> --out <file> [--video name] [--image name]... [--audio name|none]
+//   node recipe.mjs fill <workflow.json> --out <file> [--video name] [--image name|none]... [--audio name|none]
 //        [--prompt-file file | --prompt text] [--duration s] [--trim s] [--start s] [--ratio 9:16]
 //        [--resolution 720p] [--seed n|new] [--prefix path] [--set node.input=value]...
 //   node recipe.mjs folder --root <scene folder> --scene <name> --shot <id>    make a render folder, print it
@@ -272,7 +272,7 @@ const commands = {
     const set = {};
     for (const kv of flags.set || []) { const eq = String(kv).indexOf('='); if (eq < 1) throw new Error(`--set needs node.input=value, got "${kv}"`); let v = kv.slice(eq + 1); try { v = JSON.parse(v); } catch {} set[kv.slice(0, eq)] = v; }
     const r = fillRecipe(readJson(pos[0]), {
-      video: flags.video, images: flags.image, audio: flags.audio,
+      video: flags.video, images: flags.image?.length === 1 && flags.image[0] === 'none' ? [] : flags.image, audio: flags.audio, // --image none: take every image slot out
       prompt: flags['prompt-file'] ? fs.readFileSync(String(flags['prompt-file']), 'utf8').trim() : flags.prompt,
       duration: numArg(flags.duration, 'duration'), trim: numArg(flags.trim, 'trim'), start: numArg(flags.start, 'start'),
       ratio: flags.ratio, resolution: flags.resolution, seed: flags.seed === 'new' ? 'new' : numArg(flags.seed, 'seed'), prefix: flags.prefix, set,

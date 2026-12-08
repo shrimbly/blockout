@@ -880,6 +880,9 @@ test('render recipes: slots are found by node type, a fill never touches the rec
     { images: ['frame.png'], prompt: 'A finished photo', ratio: '4:5', resolution: '4K', seed: 7 });
   assert.deepEqual([still.workflow['1'].inputs.image, still.workflow['2'].inputs.prompt, still.workflow['2'].inputs.aspect_ratio, still.workflow['2'].inputs.resolution, still.workflow['2'].inputs.seed, still.warnings],
     ['frame.png', 'A finished photo', '4:5', '4K', 7, []]);
+  // a prompt-only request (--image none): the image node and its link to the model come out, no placeholder left
+  const bare = fillRecipe(JSON.parse(fs.readFileSync(path.join(BUILTIN, 'image-nano-banana-pro.json'), 'utf8')), { images: [], prompt: 'A cat', seed: 1 });
+  assert.ok(!bare.workflow['1'] && !JSON.stringify(bare.workflow).includes('REPLACE'));
   // the upscale recipes (/upscale): the video, the model and the save are found, and fill sets the model and size by hand
   for (const name of ['upscale-seedvr2-7b', 'upscale-seedvr2-core']) {
     const up = findSlots(JSON.parse(fs.readFileSync(path.join(BUILTIN, `${name}.json`), 'utf8')));

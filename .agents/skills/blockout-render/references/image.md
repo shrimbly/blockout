@@ -13,7 +13,8 @@ image request from image mode: 2 takes (take-7, take-8), model nano-banana-pro, 
 
 The first image, when there is one, sets the **layout** (where things are, the lens, the horizon): usually a
 capture of the blockout. Any others are references (a face, a place, a look). With no images, the request
-says so: generate from the prompt alone (the recipe's image slot left empty). Settings are the image mode's own:
+says so. Generate from the prompt alone: fill with `--image none`, which takes the recipe's image node out (otherwise
+its `REPLACE-…` placeholder stays wired to the model). Settings are the image mode's own:
 `canvas image` prints them, `canvas takes` lists every take.
 
 ## Rules for this flow
@@ -42,15 +43,19 @@ says so: generate from the prompt alone (the recipe's image slot left empty). Se
    Copy the layout image in as `frame.png` (when there is one) and the references under `refs/`.
 3. **Prompt.** Write `prompt.txt` from the user's prompt. Keep their words and add what the model needs
    to hold the layout, in this shape:
-   (with a layout image) "Turn this blockout render into a finished photograph. Keep the composition, camera angle, lens and
-   the position and size of every object exactly as in the first image. Grey boxes are placeholders:
-   <what each one is, from the scene: `canvas ls`>. <their prompt>. <one line per reference: 'The woman
-   looks like the second image.'>"
-   Use the object names from `canvas ls` to say what the placeholders are (`house` → a house, `van` → a
-   van), never invent things the scene does not have unless the prompt asks for them.
+   - **Layout image is a capture** (a `capture-….png`, the grey-box blockout): "Turn this blockout render into a
+     finished photograph. Keep the composition, camera angle, lens and the position and size of every object
+     exactly as in the first image. Grey boxes are placeholders: <what each one is, from the scene: `canvas ls`>.
+     <their prompt>. <one line per reference: 'The woman looks like the second image.'>"
+     Use the object names from `canvas ls` to say what the placeholders are (`house` → a house, `van` → a
+     van), never invent things the scene does not have unless the prompt asks for them.
+   - **Layout image is a finished take or an upload**: "Keep the composition, camera angle and framing of the
+     first image. <their prompt>. <reference lines>" No placeholder lines and no scene objects: that image is
+     not the blockout, so `canvas ls` does not describe it.
+   - **No images**: their prompt, plus the aspect in words if it helps.
 4. **Fill once per take**, each with a new seed:
    ```bash
-   node <skill>/scripts/recipe.mjs fill <recipe.json> --out <folder>/take-7.json --image <uploaded layout image> \
+   node <skill>/scripts/recipe.mjs fill <recipe.json> --out <folder>/take-7.json --image <uploaded layout image, or none> \
      --prompt-file <folder>/prompt.txt --ratio 16:9 --resolution 2K --seed new --prefix blockout/<scene>/take-7
    ```
    `--ratio` and `--resolution` are for the Nano Banana node only. A Seedream graph has no ratio or resolution

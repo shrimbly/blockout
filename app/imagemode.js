@@ -225,9 +225,13 @@ export function mountImageMode({ viewport, beside, compare, chat }) {
     } finally { URL.revokeObjectURL(url); }
   }
   async function addRefs(files) {
-    for (const f of [...files].filter((x) => /^image\/(png|jpeg|webp)$/.test(x.type)).slice(0, REF_MAX - refs.length)) {
-      const r = { id: Math.random().toString(36).slice(2), preview: URL.createObjectURL(f), pending: true };
-      refs.push(r); renderRefs();
+    // reserve every slot before the first await, so a capture added meanwhile can't push the prompt past REF_MAX
+    const batch = [...files].filter((x) => /^image\/(png|jpeg|webp)$/.test(x.type)).slice(0, Math.max(0, REF_MAX - refs.length))
+      .map((f) => ({ f, r: { id: Math.random().toString(36).slice(2), preview: URL.createObjectURL(f), pending: true } }));
+    if (!batch.length) return;
+    refs.push(...batch.map((b) => b.r)); renderRefs();
+    for (const { f, r } of batch) {
+      if (!refs.includes(r)) continue; // removed while waiting
       try {
         const res = await store.post('/api/image/file', { data: await toPng(f), name: f.name || 'reference' });
         if (!res.ok) throw new Error(res.error);
@@ -383,7 +387,7 @@ export function mountImageMode({ viewport, beside, compare, chat }) {
         t.capture ? h('span.imgd-kind', { title: 'Capture' }, icon('aperture')) : null);
       // + puts it in the image prompt (✓ while it is there): the only way a frame gets into the chat
       const add = done ? h('button.imgd-add', { type: 'button', 'aria-pressed': used, title: used ? 'In the image prompt: click to remove' : 'Add to the image prompt', onClick: (e) => { e.stopPropagation(); togglePrompt(t); } }, icon(used ? 'check' : 'plus')) : null;
-      return h(`div.imgd-take${cls}`, { role: 'listitem', style: { width: `${w}px` } }, open, add);
+      return h(`div.imgd-take${cls}`, { role: 'listitem', 'data-take': t.id, style: { width: `${w}px` } }, open, add);
     }));
     if (atEnd) strip.scrollLeft = strip.scrollWidth;
     clearInterval(tickTimer);
@@ -400,7 +404,13 @@ export function mountImageMode({ viewport, beside, compare, chat }) {
   const tvImg = h('img.tv-take', { alt: '', draggable: false });
   const tvFrame = h('img.tv-frame', { alt: 'Blockout', draggable: false });
   const tvBefore = h('div.tv-before', {}, tvFrame);
-  const tvGrip = h('div.tv-grip', { title: 'Drag to compare' }, icon('chevronLeft'), icon('chevronRight'));
+  const tvGrip = h('div.tv-grip', { title: 'Drag to compare (or ← →)', tabindex: 0, role: 'slider', 'aria-label': 'Compare: blockout to take', 'aria-valuemin': 0, 'aria-valuemax': 100 }, icon('chevronLeft'), icon('chevronRight'));
+  tvGrip.addEventListener('keydown', (e) => {
+    const step = e.shiftKey ? 0.2 : 0.05;
+    const to = { ArrowLeft: wipe - step, ArrowDown: wipe - step, ArrowRight: wipe + step, ArrowUp: wipe + step, Home: 0, End: 1 }[e.key];
+    if (to == null) return;
+    e.preventDefault(); wipe = Math.max(0, Math.min(1, to)); paintTake();
+  });
   const tvLine = h('div.tv-line', {}, tvGrip);
   const tvLabA = h('span.tv-lab.tv-lab--a', {}, 'Blockout');
   const tvLabB = h('span.tv-lab.tv-lab--b', {}, 'Take');
@@ -426,7 +436,7 @@ export function mountImageMode({ viewport, beside, compare, chat }) {
   document.body.append(tv, capL);
 
   const takeById = (id) => store.takes.find((t) => t.id === id);
-  let lastFocus = null;
+  let lastFocus = null, lastFocusTake = null;
   function openTake(id) {
     closeMenus();
     const was = openId;
@@ -438,10 +448,18 @@ export function mountImageMode({ viewport, beside, compare, chat }) {
     document.body.classList.toggle('take-open', !!openId);
     if (openId && !was) {
       lastFocus = document.activeElement;
+      lastFocusTake = lastFocus?.closest?.('.imgd-take')?.dataset.take || null;
       if (!reduced()) { tv.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 160, easing: EASE }); tvCard.animate([{ transform: 'scale(.97)' }, { transform: 'none' }], { duration: 200, easing: EASE }); }
       closeBtn.focus({ preventScroll: true });
-    } else if (!openId && was) lastFocus?.focus?.({ preventScroll: true });
+    }
     paintTake(); renderTakes(); refreshSettings();
+    if (!openId && was) {
+      // the strip re-renders, so the opener is a new button: focus its replacement, or the strip if it's gone
+      const tile = lastFocusTake && [...strip.querySelectorAll('.imgd-take')].find((x) => x.dataset.take === lastFocusTake);
+      const to = tile?.querySelector('.imgd-open') || (lastFocus?.isConnected ? lastFocus : strip.querySelector('.imgd-open'));
+      to?.focus?.({ preventScroll: true });
+      lastFocus = lastFocusTake = null;
+    }
   }
   function paintTake() {
     const t = openId && takeById(openId);
@@ -458,6 +476,7 @@ export function mountImageMode({ viewport, beside, compare, chat }) {
     tvBefore.classList.toggle('is-dim', !done);
     tvLine.hidden = !canWipe || peek || view !== 'wipe';
     tvLine.style.left = `${wipe * 100}%`;
+    tvGrip.setAttribute('aria-valuenow', Math.round(wipe * 100));
     tvLabA.hidden = !canWipe || (view !== 'wipe' && !peek);
     tvLabB.hidden = !canWipe || peek || view !== 'wipe';
     tvWait.hidden = t.status !== 'pending';
@@ -578,7 +597,16 @@ export function mountImageMode({ viewport, beside, compare, chat }) {
     if (k === '[' || k === ']') { stop(); return e.shiftKey ? null : stepTake(k === '[' ? -1 : 1); }
     if (k === ' ') { stop(); if (openId && !e.repeat) { peek = true; paintTake(); } return; }
     if (k === 'n' && e.shiftKey) return stop();
-    if (openId && k !== 'tab' && k !== 'enter') return stop(); // the open take holds the keys: nothing moves behind it
+    if (openId && k === 'tab') { // keep focus inside the open take (and its menu)
+      const scope = [...tvCard.querySelectorAll('button, a[href], [tabindex="0"]'), ...(takeMenu.hidden ? [] : takeMenu.querySelectorAll('button'))]
+        .filter((x) => !x.disabled && x.getClientRects().length);
+      if (!scope.length) return stop();
+      const i = scope.indexOf(document.activeElement);
+      if (i < 0 || (e.shiftKey && i === 0) || (!e.shiftKey && i === scope.length - 1)) { stop(); scope[e.shiftKey ? scope.length - 1 : 0].focus(); }
+      return;
+    }
+    if (openId && e.target === tvGrip && ['arrowleft', 'arrowright', 'arrowup', 'arrowdown', 'home', 'end'].includes(k)) return; // the compare slider
+    if (openId && k !== 'enter') return stop(); // the open take holds the keys: nothing moves behind it
     if (VIDEO_ONLY.has(k)) return stop();
   }, true);
   addEventListener('keyup', (e) => { if (e.key === ' ' && peek) { peek = false; paintTake(); } }, true);
