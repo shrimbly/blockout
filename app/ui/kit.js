@@ -81,18 +81,20 @@ export function segmented({ options, value, onChange, title } = {}) {
  * number({ value, step, min, max, precision, suffix, onChange, onInput })
  * Drag horizontally to scrub (Shift ×10, Alt ×0.1), or click to type.
  */
-export function number({ value = 0, step = 0.1, min = -Infinity, max = Infinity, precision = 2, onChange, onInput, title, width } = {}) {
-  const el = h('input.cc-field.cc-num', { type: 'text', inputmode: 'decimal', title, spellcheck: false });
+// empty: a word shown when the field has no value (null), e.g. 'off'; clearing the field (or typing that
+// word) sets null, and a drag from empty starts at emptyFrom.
+export function number({ value = 0, step = 0.1, min = -Infinity, max = Infinity, precision = 2, onChange, onInput, title, width, empty, emptyFrom } = {}) {
+  const el = h('input.cc-field.cc-num', { type: 'text', inputmode: 'decimal', title, spellcheck: false, placeholder: empty || '' });
   if (width) el.style.width = `${width}px`;
   const fmt = (v) => (Number.isFinite(v) ? (+v.toFixed(precision)).toString() : '');
   const clamp = (v) => Math.min(max, Math.max(min, v));
-  const set = (v) => { value = clamp(Number(v)); if (document.activeElement !== el) el.value = fmt(value); };
+  const set = (v) => { value = empty && v == null ? null : clamp(Number(v)); if (document.activeElement !== el) el.value = value == null ? '' : fmt(value); };
   set(value);
   let drag = null;
   el.addEventListener('pointerdown', (e) => {
     if (document.activeElement === el) return;
     e.preventDefault();
-    drag = { x: e.clientX, v: value, moved: false };
+    drag = { x: e.clientX, v: value ?? emptyFrom ?? min, moved: false };
     el.setPointerCapture(e.pointerId);
   });
   el.addEventListener('pointermove', (e) => {
@@ -113,14 +115,18 @@ export function number({ value = 0, step = 0.1, min = -Infinity, max = Infinity,
     else { el.focus(); el.select(); }
   });
   const commit = () => {
-    const v = Number(el.value);
-    if (Number.isFinite(v)) { set(v); onChange?.(value); }
+    if (empty && (!el.value.trim() || el.value.trim().toLowerCase() === empty.toLowerCase())) {
+      const was = value; set(null); if (was != null) onChange?.(null);
+      return;
+    }
+    const v = Number(el.value.trim().replace(/^f\//i, '')); // "f/2.8" reads as 2.8
+    if (el.value.trim() && Number.isFinite(v)) { set(v); onChange?.(value); }
     el.value = fmt(value);
   };
   el.addEventListener('keydown', (e) => {
     e.stopPropagation(); // keep scene shortcuts out of text entry
     if (e.key === 'Enter') { commit(); el.blur(); }
-    if (e.key === 'Escape') { el.value = fmt(value); el.blur(); }
+    if (e.key === 'Escape') { el.value = value == null ? '' : fmt(value); el.blur(); }
   });
   el.addEventListener('blur', commit);
   el.get = () => value;

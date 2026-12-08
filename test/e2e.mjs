@@ -294,6 +294,23 @@ try {
   cli('seek', '0'); cli('view', 'free');
   await page.waitForTimeout(200);
 
+  // Shift + scroll sets the depth of field: off -> f/16 and opening up, on the free view and the selected key
+  {
+    const fs0 = await page.evaluate(() => window.canvas.viewport.freeFstop);
+    await page.keyboard.down('Shift');
+    for (let i = 0; i < 3; i++) { await page.mouse.wheel(0, -100); await page.waitForTimeout(30); }
+    await page.keyboard.up('Shift');
+    await page.waitForTimeout(500);
+    const fs1 = await page.evaluate(() => window.canvas.viewport.freeFstop);
+    const k0 = JSON.parse(cli('doc')).timeline.keys[0];
+    ok(fs0 == null && fs1 > 1 && fs1 < 16 && Math.abs(k0.fstop - fs1) < 0.06, `shift+scroll turns depth of field on and opens up, on the key too (f/${k0.fstop})`);
+    ok(await page.$eval('.tl-fstop input', (el) => el.value) === String(+(+fs1).toFixed(fs1 < 10 ? 1 : 0)), 'the f-stop field shows it');
+    ok(/\.png\s*$/.test(cli('snapshot', '--t', '0')), 'a snapshot renders with depth of field on');
+    cli('key-set', '0', '--fstop', 'off');
+    await page.waitForTimeout(300);
+    ok(await page.evaluate(() => window.canvas.viewport.freeFstop) == null && !('fstop' in JSON.parse(cli('doc')).timeline.keys[0]), '--fstop off clears it from the key and the free view');
+  }
+
   // keyboard fly: hold the right mouse button, W moves forward, E rises, and neither changes the gizmo
   {
     const vp = () => page.evaluate(() => { const v = window.canvas.viewport; return { p: v.freeCam.position.toArray(), t: v.freeOrbit.target.toArray(), g: window.canvas.store.state.gizmo }; });
@@ -1184,7 +1201,7 @@ try {
   await page.evaluate(() => { const s = window.canvas.store; s.set({ key: null, selection: null }); });
   await page.waitForTimeout(150);
   const barIn = (sel) => page.evaluate((sel) => !!document.querySelector(`.tl-bar ${sel}`), sel);
-  ok(!(await barIn('.tl-key')) && await barIn('.tl-keycaret') && (await page.$$('.tl-bar .cc-affix')).length === 2, 'the bar has lens, roll and Key\'s caret, not the key settings');
+  ok(!(await barIn('.tl-key')) && await barIn('.tl-keycaret') && (await page.$$('.tl-bar .cc-affix')).length === 3 && await barIn('.tl-fstop'), 'the bar has lens, f-stop, roll and Key\'s caret, not the key settings');
   const kA = JSON.parse(cli('doc')).timeline.keys[0].id;
   await page.evaluate((id) => window.canvas.store.set({ key: id }), kA);
   await page.waitForTimeout(150);

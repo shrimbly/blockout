@@ -207,7 +207,7 @@ export function sampleCamera(timeline, t) {
   const keys = [...(timeline.keys || [])].sort((a, b) => a.t - b.t);
   if (!keys.length) return null;
   const tt = remapTime(timeline, t);
-  const pose = (k) => ({ position: [...k.position], target: [...k.target], fov: k.fov ?? 40, roll: k.roll ?? 0 });
+  const pose = (k) => ({ position: [...k.position], target: [...k.target], fov: k.fov ?? 40, roll: k.roll ?? 0, fstop: k.fstop || null });
   if (keys.length === 1 || tt <= keys[0].t) return { ...pose(keys[0]), segment: 0, local: 0 };
   const last = keys[keys.length - 1];
   if (tt >= last.t) return { ...pose(last), segment: keys.length - 1, local: 0 };
@@ -222,7 +222,7 @@ export function sampleCamera(timeline, t) {
   // look across a cut, or each shot's move bends toward the other shot.
   const prev = i > 0 && !isCut(keys[i - 1]) ? keys[i - 1] : null;
   const next = !isCut(b) ? keys[i + 2] : null;
-  const out = { fov: lerp(a.fov ?? 40, b.fov ?? 40, s), roll: lerp(a.roll ?? 0, b.roll ?? 0, s), segment: i, local: s };
+  const out = { fov: lerp(a.fov ?? 40, b.fov ?? 40, s), roll: lerp(a.roll ?? 0, b.roll ?? 0, s), fstop: lerpFstop(a.fstop, b.fstop, s), segment: i, local: s };
   // A key's path says how the camera travels to the next key (a move); without one it is the smooth spline.
   if (a.path && !isCut(a)) return { ...travel(a, b, s), ...out, ...(a.path.type === 'dollyZoom' ? { fov: dollyZoomFov(a, b, s) } : {}) };
   const pick = (field) => {
@@ -326,6 +326,19 @@ function dollyZoomFov(a, b, s) {
   const half = (k) => Math.tan(((k.fov ?? 40) * DEG) / 2) * Math.max(1e-4, len3(sub3(k.target, k.position)));
   const w = lerp(half(a), half(b), s);
   return (2 * Math.atan(w / Math.max(1e-4, len3(sub3(tgt, pos))))) / DEG;
+}
+
+/** Depth of field: the f-number range a key's fstop may take (no fstop = everything sharp). */
+export const FSTOP = { min: 0.7, max: 64 };
+/** An f-number the way a lens ring shows it: 1.4, 2.8, 11. */
+export const fmtFstop = (n) => (n < 10 ? +n.toFixed(1) : Math.round(n));
+/**
+ * Blend two f-stops. Blur grows with 1/N, so they blend in that space, and "off" (null) counts as 1/N = 0:
+ * from off to f/2 the background softens evenly instead of snapping. Returns null when nothing is blurred.
+ */
+export function lerpFstop(a, b, s) {
+  const inv = lerp(a ? 1 / a : 0, b ? 1 / b : 0, s);
+  return inv > 1e-4 ? Math.round((1 / inv) * 1000) / 1000 : null;
 }
 
 /** Convert a vertical FOV (deg) to a full-frame-equivalent focal length (mm), and back. */

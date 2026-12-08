@@ -4,7 +4,7 @@
 // Conventions: meters, Y up, rotations in degrees (XYZ order), colors as "#rrggbb".
 // Every primitive's pivot is at its bottom centre, so position [x, 0, z] sits on the ground.
 
-import { resolveEase, EASES, sampleObject, sampleCamera, PATHS, lensToFov, SHUDDER_SHAPES, SHUDDER_OVER, SHUDDER_DEFAULT } from './curves.js';
+import { resolveEase, EASES, sampleObject, sampleCamera, PATHS, lensToFov, FSTOP, SHUDDER_SHAPES, SHUDDER_OVER, SHUDDER_DEFAULT } from './curves.js';
 
 export const PRIMITIVES = {
   box: { params: { w: 1, h: 1, d: 1 }, size: ['w', 'h', 'd'], about: 'cuboid, w × h × d' },
@@ -276,6 +276,13 @@ function normKey(k, prev = {}) {
   if (k.target != null) out.target = vec3(k.target, 'target');
   if (k.fov != null) { if (!(k.fov > 1 && k.fov < 170)) throw new Error('fov must be between 1 and 170 degrees'); out.fov = k.fov; }
   if (k.roll != null) out.roll = Number(k.roll);
+  // fstop: depth of field (aperture, f-number), focused on the key's target. Absent, null, 0 or "off" = no blur.
+  if (k.fstop !== undefined) {
+    const f = k.fstop === 'off' || k.fstop === null || k.fstop === 0 || k.fstop === false ? null : Number(k.fstop);
+    if (f == null) delete out.fstop;
+    else if (!(f >= FSTOP.min && f <= FSTOP.max)) throw new Error(`fstop must be f/${FSTOP.min}–f/${FSTOP.max}, or "off"`);
+    else out.fstop = round(f);
+  }
   if (k.ease != null) { resolveEase(k.ease); out.ease = k.ease; }
   if (k.path !== undefined) { const p = normPath(k.path); if (p) out.path = p; else delete out.path; }
   if (k.shudder !== undefined) { const sh = normShudder(k.shudder, prev.shudder); if (sh) out.shudder = sh; else delete out.shudder; }
@@ -583,6 +590,7 @@ export const OPS = {
       const next = normKey({ ...op, t }, existing);
       if (!next.path) delete existing.path;
       if (!next.shudder) delete existing.shudder;
+      if (!next.fstop) delete existing.fstop;
       Object.assign(existing, next);
       sortKeys(doc);
       return { id: existing.id, replaced: true };
@@ -601,6 +609,7 @@ export const OPS = {
     const next = normKey(rest, k);
     if (!next.path) delete k.path; // path: "smooth" clears it
     if (!next.shudder) delete k.shudder; // shudder: "off" clears it
+    if (!next.fstop) delete k.fstop; // fstop: "off" clears it
     Object.assign(k, next);
     if (k.t > doc.timeline.duration) doc.timeline.duration = k.t;
     sortKeys(doc);
@@ -638,7 +647,7 @@ export const OPS = {
     const here = edit || tl.keys.find((k) => Math.abs(k.t - t0) < 1e-3);
     let start = op.from ? normKey({ ...op.from, t: t0 }) : here || sampleCamera({ ...tl, speed: 'linear' }, t0);
     if (!start) throw new Error('the shot has no camera keys yet: key a framing first, or pass from (canvas cam ... --from-view)');
-    start = { position: start.position.map(round), target: start.target.map(round), fov: round(start.fov ?? 40), roll: round(start.roll ?? 0) };
+    start = { position: start.position.map(round), target: start.target.map(round), fov: round(start.fov ?? 40), roll: round(start.roll ?? 0), ...(start.fstop ? { fstop: round(start.fstop) } : {}) };
     const args = op.move === 'pull-out' ? { ...op, by: -Math.abs(op.by ?? 0) || undefined, pull: true } : op;
     const made = def.make(start, args, doc, t0);
     const params = moveParams(args);
@@ -842,7 +851,7 @@ export const OPS = {
       const t = Math.max(0, Math.min(src.duration, st - (src.start || 0)));
       const p = sampleCamera(src, t);
       const r3 = (v) => round(v);
-      tl.keys = p ? [{ id: 'k1', ...normKey({ t: 0, position: p.position.map(r3), target: p.target.map(r3), fov: r3(p.fov), roll: r3(p.roll), ease: 'easeInOut' }) }] : [];
+      tl.keys = p ? [{ id: 'k1', ...normKey({ t: 0, position: p.position.map(r3), target: p.target.map(r3), fov: r3(p.fov), roll: r3(p.roll), ...(p.fstop ? { fstop: r3(p.fstop) } : {}), ease: 'easeInOut' }) }] : [];
       tl.speed = 'linear';
     }
     if (op.duration != null) {
@@ -874,7 +883,7 @@ export const OPS = {
     const pose = sampleCamera(tl, t);
     const here = keys.find((k) => Math.abs(k.t - t) < 1e-3);
     const r3 = (v) => round(v);
-    const framing = pose && { position: pose.position.map(r3), target: pose.target.map(r3), fov: r3(pose.fov), roll: r3(pose.roll) };
+    const framing = pose && { position: pose.position.map(r3), target: pose.target.map(r3), fov: r3(pose.fov), roll: r3(pose.roll), ...(pose.fstop ? { fstop: r3(pose.fstop) } : {}) };
     const freeId = (ks) => { let n = 1; while (ks.some((k) => k.id === `k${n}`)) n++; return `k${n}`; };
     // the new shot: the keys after t, moved to its own time, behind a first key on the same framing
     const rest = clone(tl);

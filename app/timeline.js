@@ -1,7 +1,7 @@
 // Camera timeline: transport, keyframe track, selected-key controls and the easing / speed curve editor.
 
 import { h, button, segmented, number, select, icon, toast, affix, panel, toggle as onOff } from './ui/kit.js';
-import { EASES, bezier, bezierSpeed, resolveEase, easeName, splitEase, removeEasePoint, sampleCamera, fovToLens, lensToFov, isCut, shudder, SHUDDER_DEFAULT } from '/core/curves.js';
+import { EASES, bezier, bezierSpeed, resolveEase, easeName, splitEase, removeEasePoint, sampleCamera, fovToLens, lensToFov, isCut, shudder, SHUDDER_DEFAULT, FSTOP, fmtFstop } from '/core/curves.js';
 import { store } from './store.js';
 import { mountAudioTrack } from './audiotrack.js';
 import { mountShots } from './shots.js';
@@ -84,7 +84,16 @@ export function mountTimeline(root, { viewport, exporter }) {
       if (store.state.key && (store.state.view === 'free' || !live)) updateKey({ roll: v });
     } });
   const rollField = affix(rollNum, '°');
-  const toViewBtn = button({ icon: 'aim', title: 'Set this key to the current view', kind: 'ghost', onClick: () => { const p = viewport.getPose(); updateKey({ position: p.position, target: p.target, fov: p.fov, roll: p.roll }); } });
+  // Depth of field: the f-stop (aperture), like Lens the selected key's and the free view's. Focus is on the
+  // aim point, so clicking something focuses on it. Empty is off (all sharp). Shift + scroll changes it.
+  const fstopNum = number({ step: 0.1, min: FSTOP.min, max: FSTOP.max, precision: 1, empty: 'off', emptyFrom: 8, width: 30,
+    onInput: (v) => { if (store.state.view === 'free') viewport.freeFstop = v; },
+    onChange: (v) => {
+      viewport.freeFstop = v;
+      if (store.state.key) updateKey({ fstop: v ?? 'off' });
+    } });
+  const fstopField = h('label.cc-affix.tl-fstop', {}, h('span.cc-affix__unit', {}, 'f/'), fstopNum);
+  const toViewBtn = button({ icon: 'aim', title: 'Set this key to the current view', kind: 'ghost', onClick: () => { const p = viewport.getPose(); updateKey({ position: p.position, target: p.target, fov: p.fov, roll: p.roll, fstop: p.fstop ?? 'off' }); } });
   const delKeyBtn = button({ icon: 'trash', title: 'Delete key', kind: 'ghost', onClick: () => deleteKey() });
   // path: how the camera travels to the next key (a move's arc, a turn on the spot, a dolly zoom ...)
   const pathSel = select({ options: PATH_OPTIONS, value: 'smooth', title: 'How the camera travels to the next key', onChange: (v) => updateKey({ path: v }) });
@@ -148,7 +157,7 @@ export function mountTimeline(root, { viewport, exporter }) {
   });
 
   const shots = mountShots();
-  const bar = h('div.tl-bar', {}, playBtn, timeEl, h('span.cc-divider'), viewSeg, keyBtn, keyCaret, lensField, rollField,
+  const bar = h('div.tl-bar', {}, playBtn, timeEl, h('span.cc-divider'), viewSeg, keyBtn, keyCaret, lensField, fstopField, rollField,
     h('span.cc-spacer'), audioTrack.btn, shotBtn, exportBtn);
 
   // The bar keeps play, the camera and output. The selected key's settings open in a card above that key
@@ -660,7 +669,7 @@ export function mountTimeline(root, { viewport, exporter }) {
 
   async function keyFromView(t = store.state.time) {
     const p = viewport.getPose();
-    const [r] = await store.op({ op: 'key.add', t: +t.toFixed(3), position: p.position, target: p.target, fov: p.fov, roll: p.roll }, 'key camera');
+    const [r] = await store.op({ op: 'key.add', t: +t.toFixed(3), position: p.position, target: p.target, fov: p.fov, roll: p.roll, fstop: p.fstop ?? 'off' }, 'key camera');
     store.set({ key: r.id, camDirty: false });
     toast(r.replaced ? `Updated key at ${t.toFixed(2)}s` : `Keyed camera at ${t.toFixed(2)}s`);
   }
@@ -1009,6 +1018,7 @@ export function mountTimeline(root, { viewport, exporter }) {
       // selecting a key (or the agent changing its lens) puts the free view on that lens too
       changed(lensField, [k.id, k.fov], () => viewport.setFreeFov(k.fov));
       changed(rollField, [k.id, k.roll], () => { viewport.freeRoll = k.roll || 0; });
+      changed(fstopField, [k.id, k.fstop], () => { viewport.freeFstop = k.fstop || null; });
     }
     const so = selObj();
     objKeyBtn.hidden = !so;
@@ -1030,6 +1040,11 @@ export function mountTimeline(root, { viewport, exporter }) {
     rollField.classList.toggle('is-disabled', lensOff && !store.state.camDirty);
     rollNum.disabled = lensOff && !store.state.camDirty;
     rollField.title = rollNum.disabled ? 'Select a key to change its roll (or hold the right mouse button and press Z / X)' : k ? 'Roll (Dutch tilt) of the selected key; the free view uses it too' : 'Roll (Dutch tilt) of the view; new keys get it';
+    const fstop = shotView ? (store.state.camDirty ? viewport.shotFstop : k ? k.fstop : sampleCamera(store.doc.timeline, store.state.time)?.fstop) : viewport.freeFstop;
+    fstopNum.set(fstop ? +fmtFstop(fstop) : null);
+    fstopField.classList.toggle('is-disabled', lensOff && !store.state.camDirty);
+    fstopNum.disabled = lensOff;
+    fstopField.title = lensOff ? 'Select a key to change its depth of field (or Shift + scroll)' : `Depth of field: the f-stop${k ? ' of the selected key' : ' of the free view'}. Lower blurs more; empty is off. Focus is on the aim point (click to focus). Shift + scroll changes it`;
     lensField.title = lensOff ? 'Select a key to change its lens' : k ? 'Lens of the selected key; the free view uses it too' : 'Lens of the free view; new keys get it';
     exportBtn.disabled = store.state.exporting;
     if (exportBtn.disabled && !exportPop.hidden) toggleExportMenu(false);

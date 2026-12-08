@@ -134,6 +134,8 @@ want to check one object properly.
 
 The shot camera is defined by keys: `t` (seconds), `pos`, `target` (look-at point), `fov` or `lens` (mm),
 `roll`, and `ease` (how the camera travels **from this key to the next**).
+Depth of field is `--fstop 2.8` on a key (`off` to clear), focused on the key's `target`: only add it when the user
+asks for it or a look that needs it (shallow focus, rack focus), and aim the target at the subject.
 
 ```bash
 canvas key --t 0 --pos 8,1.6,10 --target 0,1.2,0 --lens 35
