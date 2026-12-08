@@ -1308,7 +1308,8 @@ try {
   await page.fill('.imgc-input', 'a red coat at dusk');
   await page.click('.imgc-go');
   await page.waitForSelector('.imgd-take.is-pending', { timeout: 10000 });
-  const takes = await (await fetch(`http://127.0.0.1:${PORT}/api/takes`)).json();
+  let takes = { takes: [] };
+  for (let i = 0; i < 50 && !takes.takes[0]?.request; i++) { takes = await (await fetch(`http://127.0.0.1:${PORT}/api/takes`)).json(); if (!takes.takes[0]?.request) await page.waitForTimeout(100); }
   ok(takes.takes.length === 1 && takes.takes[0].aspect === '4:5' && takes.takes[0].request, 'Generate opens a take and sends the request');
   const tk = takes.takes[0];
   await fetch(`http://127.0.0.1:${PORT}/api/take/file?id=${tk.id}&name=out.png`, { method: 'POST', body: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64') });

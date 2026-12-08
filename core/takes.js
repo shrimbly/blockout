@@ -20,21 +20,24 @@ function find(takes, id) {
   return t;
 }
 
-/** The next free take id: take-1, take-2 ... (never reuses a deleted one's number while later ones exist). */
-export const nextTakeId = (takes) => `take-${Math.max(0, ...takes.map((t) => +(/^take-(\d+)$/.exec(t.id)?.[1] || 0))) + 1}`;
+const takeNum = (id) => +(/^take-(\d+)$/.exec(id)?.[1] || 0);
+/** The next take id: take-1, take-2 ... `last` is the highest number ever given out (kept in takes.json), so a
+ *  deleted take's id is never given out again: a job still running for it can't fill a new take by mistake. */
+export const nextTakeId = (takes, last = 0) => `take-${Math.max(last, 0, ...takes.map((t) => takeNum(t.id))) + 1}`;
 
 /**
- * Apply one change to the list of takes and return { takes, result }. The input is left untouched.
+ * Apply one change to the list of takes and return { takes, result, last }. The input is left untouched.
+ * last: the highest take number given out so far (pass it back in next time).
  *   { op: 'add', prompt, model?, size?, aspect?, camera?, frame?, refs?, request?, at? }  → { id }
  *   { op: 'update', id, file? | error? | status?, kept?, seen?, seed?, width?, height?, request? }
  *   { op: 'remove', id }
  */
-export function applyTake(list, op, defaults = {}) {
+export function applyTake(list, op, defaults = {}, last = 0) {
   const takes = JSON.parse(JSON.stringify(Array.isArray(list) ? list : []));
   if (op?.op === 'add') {
     const prompt = String(op.prompt || '').trim();
     if (!prompt) throw new Error('a take needs a prompt');
-    const id = op.id ? String(op.id) : nextTakeId(takes);
+    const id = op.id ? String(op.id) : nextTakeId(takes, last);
     if (!/^[a-z0-9][\w-]*$/i.test(id)) throw new Error(`bad take id "${id}"`);
     if (takes.some((t) => t.id === id)) throw new Error(`take "${id}" already exists`);
     const pick = (v, ok, d) => (ok(v) ? v : d);
@@ -51,7 +54,7 @@ export function applyTake(list, op, defaults = {}) {
     if (Array.isArray(op.refs) && op.refs.length) take.refs = op.refs.slice(0, 3).map((f) => fileName(f, 'reference'));
     if (op.request) take.request = String(op.request);
     takes.push(take);
-    return { takes, result: { id } };
+    return { takes, result: { id }, last: Math.max(last, takeNum(id)) };
   }
   if (op?.op === 'update') {
     const t = find(takes, op.id);
@@ -62,12 +65,12 @@ export function applyTake(list, op, defaults = {}) {
     if (op.seen != null) { if (op.seen) t.seen = true; else delete t.seen; }
     if (op.request != null) t.request = String(op.request);
     for (const k of ['seed', 'width', 'height']) if (op[k] != null) { if (!Number.isFinite(+op[k])) throw new Error(`${k} must be a number`); t[k] = +op[k]; }
-    return { takes, result: { id: t.id, status: t.status } };
+    return { takes, result: { id: t.id, status: t.status }, last };
   }
   if (op?.op === 'remove') {
     const t = find(takes, op.id);
     takes.splice(takes.indexOf(t), 1);
-    return { takes, result: { id: t.id } };
+    return { takes, result: { id: t.id }, last };
   }
   throw new Error(`unknown take op ${JSON.stringify(op?.op)} (add, update, remove)`);
 }

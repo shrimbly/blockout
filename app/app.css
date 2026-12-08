@@ -639,6 +639,7 @@ body.is-resizing-x, body.is-resizing-x * { cursor: ew-resize !important; user-se
 body.mode-image:not(.is-morphing) #timeline { display: none; }
 body.mode-image #prompt { bottom: 12px; }
 #prompt { transition: bottom 340ms var(--cc-ease); }
+@media (prefers-reduced-motion: reduce) { #prompt { transition: none; } }
 body.mode-image #hud .sel-box { display: none; }
 .mode-seg button { gap: 4px; }
 .tl-bar > .mode-seg + .cc-divider { margin-left: 2px; }

@@ -165,9 +165,11 @@ export function mountImageMode({ viewport, beside, compare, chat }) {
 
   // ---------- the still camera ----------
   let stillTimer = 0;
+  let savedStill = ''; // the still camera as we last saved it, to tell our own saves from other changes
+  function saveStill() { const p = viewport.freePose(); savedStill = JSON.stringify(p); setImage({ camera: p }, true); }
   function keepStill() {
     clearTimeout(stillTimer);
-    stillTimer = setTimeout(() => { if (isImage() && store.doc) setImage({ camera: viewport.freePose() }, true); }, 600);
+    stillTimer = setTimeout(() => { if (isImage() && store.doc) saveStill(); }, 600);
   }
   const shotPoseNow = () => {
     const s = store.doc && sampleCamera(store.doc.timeline, store.state.time);
@@ -251,14 +253,15 @@ export function mountImageMode({ viewport, beside, compare, chat }) {
   });
   let sending = false;
   function refreshGenerate() {
-    const ready = !!input.value.trim() && !refs.some((r) => r.pending) && !sending;
+    const bad = refs.some((r) => r.error);
+    const ready = !!input.value.trim() && !refs.some((r) => r.pending) && !bad && !sending;
     genBtn.disabled = !ready;
-    genBtn.title = !input.value.trim() ? 'Describe the image first' : `Generate ${settings().count} take${settings().count === 1 ? '' : 's'} from this frame (Enter). Each take costs credits`;
+    genBtn.title = !input.value.trim() ? 'Describe the image first' : bad ? 'A reference failed to upload: remove it first' : `Generate ${settings().count} take${settings().count === 1 ? '' : 's'} from this frame (Enter). Each take costs credits`;
   }
 
   // ---------- Generate ----------
   async function generate({ prompt = input.value.trim(), camera, frame, refFiles, aspect, model, size, count } = {}) {
-    if (!prompt || sending || refs.some((r) => r.pending)) return;
+    if (!prompt || sending || (!refFiles && refs.some((r) => r.pending || r.error))) return;
     sending = true; refreshGenerate();
     const s = settings();
     aspect ||= s.aspect; model ||= s.model; size ||= s.size; count ||= s.count;
@@ -270,26 +273,33 @@ export function mountImageMode({ viewport, beside, compare, chat }) {
         const [a, b] = aspectOf(aspect);
         const w = a >= b ? FRAME_LONG : Math.round(FRAME_LONG * a / b), hh = a >= b ? Math.round(FRAME_LONG * b / a) : FRAME_LONG;
         const c = viewport.renderShot(store.state.time, w, hh, { view: 'free', grid: false });
+        camera = viewport.freePose(); // the pose the frame was rendered from, before anything can move it
         const up = await store.post('/api/image/file', { data: c.toDataURL('image/png'), name: 'frame' });
         if (!up.ok) throw new Error(up.error || 'could not save the frame');
         frame = up.file;
-        camera = viewport.freePose();
       }
       for (let i = 0; i < count; i++) {
         const r = await store.post('/api/takes', { op: 'add', prompt, model, size, aspect, camera, frame, refs: refFiles, source: 'ui' });
         if (!r.ok) throw new Error(r.error);
         ids.push(r.result.id);
       }
-      const res = await store.post('/api/prompt', {
+      // the takes are removed only when the server says it did not queue the request; when the answer is lost
+      // the request may be queued, so the takes stay and are marked failed (Try again sends a new request)
+      let res;
+      try { res = await store.post('/api/prompt', {
         text: IMAGE_REQUEST + prompt,
         context: { view: 'image', time: +store.state.time.toFixed(3), camera: { ...camera, view: 'image' } },
         image: { takes: ids, frame, refs: refFiles, prompt, model, size, aspect },
-      });
+      }); } catch (e) {
+        for (const id of ids) store.post('/api/takes', { op: 'update', id, error: 'The request may not have reached your agent', source: 'ui' }).catch(() => {});
+        ids.length = 0;
+        throw e;
+      }
       if (!res.ok) throw new Error(res.error || 'could not send');
       if (!res.agent) toast('Queued. Your agent picks it up when it is listening.', { ms: 4000 });
       strip.scrollTo({ left: strip.scrollWidth, behavior: reduced() ? 'auto' : 'smooth' });
     } catch (e) {
-      for (const id of ids) store.post('/api/takes', { op: 'remove', id, source: 'ui' });
+      for (const id of ids) store.post('/api/takes', { op: 'remove', id, source: 'ui' }).catch(() => {});
       toast(`Could not generate: ${e.message}`, { kind: 'error' });
     } finally { sending = false; refreshGenerate(); }
   }
@@ -518,13 +528,16 @@ export function mountImageMode({ viewport, beside, compare, chat }) {
   try { const v = JSON.parse(sessionStorage.getItem(VIDEO_KEY) || 'null'); if (v) ({ pose: videoPose, view: videoView } = v); } catch {}
   let morph = null;
 
-  function enterCamera(animate) {
+  function enterCamera(animate, restoring = false) {
     const s = store.state;
-    videoView = s.view;
-    videoPose = viewport.freePose();
-    const fromShot = s.view === 'shot';
+    const fromShot = !restoring && s.view === 'shot';
     const shotNow = fromShot ? viewport.getPose() : null;
-    try { sessionStorage.setItem(VIDEO_KEY, JSON.stringify({ pose: videoPose, view: videoView })); } catch {}
+    // a reload in image mode keeps the video camera saved before it (the free camera now holds the still)
+    if (!restoring || !videoPose) {
+      videoView = s.view;
+      videoPose = viewport.freePose();
+      try { sessionStorage.setItem(VIDEO_KEY, JSON.stringify({ pose: videoPose, view: videoView })); } catch {}
+    }
     beside?.hide?.(); compare?.hide?.();
     store.set({ playing: false, key: null, view: 'free' });
     const still = settings().camera || shotPoseNow() || videoPose;
@@ -533,7 +546,7 @@ export function mountImageMode({ viewport, beside, compare, chat }) {
   }
   function exitCamera(animate) {
     clearTimeout(stillTimer);
-    if (store.doc) setImage({ camera: viewport.freePose() }, true);
+    if (store.doc) saveStill();
     if (videoView === 'shot') {
       // the shot camera takes over: cross-fade from the still so the cut is soft
       if (animate) crossfade();
@@ -552,7 +565,7 @@ export function mountImageMode({ viewport, beside, compare, chat }) {
   }
 
   /** Switch between video and image mode, with the fold (see the design canvas's motion spec). */
-  function setMode(next, { animate = !reduced() } = {}) {
+  function setMode(next, { animate = !reduced(), restoring = false } = {}) {
     if (next !== 'image' && next !== 'video') return;
     barSeg.value = dockSeg.value = store.state.mode;
     if (next === store.state.mode || !store.doc) return;
@@ -566,7 +579,7 @@ export function mountImageMode({ viewport, beside, compare, chat }) {
     const fromShared = (toImage ? tlShared() : dockShared()).map((el) => el?.getBoundingClientRect());
     viewport.animateFrame(animate ? (toImage ? IN : OUT) : 0);
     if (!animate) viewport.frameTween = null;
-    if (toImage) enterCamera(animate); else exitCamera(animate);
+    if (toImage) enterCamera(animate, restoring); else exitCamera(animate);
     // the new layout
     dock.hidden = false; tl.hidden = false;
     document.body.classList.toggle('mode-image', toImage);
@@ -628,10 +641,21 @@ export function mountImageMode({ viewport, beside, compare, chat }) {
   viewport.capture ||= () => { viewport.tick(); return viewport.renderer.domElement.toDataURL('image/jpeg', 0.85); };
   store.on('state', (c) => {
     if (c.lens) syncCamera();
-    if (c.time && isImage()) refreshSettings();
+    if (c.time && isImage()) { refreshSettings(); thumbDirty = true; }
     if (c.mode) { barSeg.value = dockSeg.value = store.state.mode; }
   });
-  store.on('doc', () => { refreshSettings(); if (isImage()) viewport.layout(); });
+  store.on('doc', () => {
+    refreshSettings();
+    thumbDirty = true; // the scene or the aspect may have changed what the frame shows
+    if (!isImage()) return;
+    viewport.layout();
+    // the still camera changed by someone else (the agent, an undo): go there. Our own saves come back equal.
+    const cam = settings().camera, key = cam && JSON.stringify(cam);
+    if (key && key !== savedStill && !morph && !viewport.glide) {
+      savedStill = key;
+      if (key !== JSON.stringify(viewport.freePose())) { clearTimeout(stillTimer); viewport.glideTo(cam, reduced() ? 0 : 240); }
+    }
+  });
   store.on('takes', () => { renderTakes(); if (openId) paintTake(); });
   let first = true;
   store.on('doc', () => {
@@ -640,7 +664,7 @@ export function mountImageMode({ viewport, beside, compare, chat }) {
     // a reload in image mode: come straight back into it
     if (isImage()) {
       store.state.mode = 'video';
-      setMode('image', { animate: false });
+      setMode('image', { animate: false, restoring: true });
     }
   });
   const onLayout = () => { if (openId) placeTake(); placeCaption(); };

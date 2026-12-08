@@ -415,13 +415,18 @@ export function startServer({ port = 5317, host = '127.0.0.1', scene, quiet = fa
 
   // ---------- image mode takes: images/takes.json, outside the doc so undo never touches them ----------
   const takesPath = path.join(imagesDir, 'takes.json');
-  let takes = [];
-  try { takes = JSON.parse(fs.readFileSync(takesPath, 'utf8')).takes || []; } catch {}
+  let takes = [], takesLast = 0; // takesLast: the highest take number ever given out, so ids are never reused
+  try { const t = JSON.parse(fs.readFileSync(takesPath, 'utf8')); takes = t.takes || []; takesLast = t.last || 0; } catch (e) {
+    if (e.code !== 'ENOENT') console.error(`[canvas] could not read ${takesPath}: ${e.message}`);
+  }
   function changeTakes(op) {
-    const { takes: next, result } = applyTake(takes, op, imageOf(doc));
-    takes = next;
+    const { takes: next, result, last } = applyTake(takes, op, imageOf(doc), takesLast);
+    // written whole to a temporary file and renamed over, so a failed write never leaves a cut-off catalogue;
+    // the change is kept and sent to the tabs only once it is on disk
     fs.mkdirSync(imagesDir, { recursive: true });
-    fs.writeFileSync(takesPath, JSON.stringify({ takes }, null, 1) + '\n');
+    fs.writeFileSync(takesPath + '.tmp', JSON.stringify({ last, takes: next }, null, 1) + '\n');
+    fs.renameSync(takesPath + '.tmp', takesPath);
+    takes = next; takesLast = last;
     broadcast('takes', { takes });
     return result;
   }

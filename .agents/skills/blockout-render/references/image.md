@@ -31,8 +31,9 @@ Any others are the user's references (a face, a place, a look). Settings are the
 1. **Recipe by model.** `nano-banana-pro` and `nano-banana-2`: the built-in `image-nano-banana-pro` recipe
    (nano-banana-2 sets the node's `model` to `Nano Banana 2 (Gemini 3.1 Flash Image)`: `--set 2.model=…`).
    `seedream-5.5`: no built-in recipe yet. Build the same graph with `ByteDanceSeedreamNodeV3` (model
-   `seedream 5.5`; frame into `images`; size by width and height for the aspect, 2K at most, so 4K becomes
-   2K: say so in the closing line). Check its inputs with `get_node` / `comfy nodes show` first.
+   `seedream 5.5`; frame into `images`). Pick its size preset for the take's size and aspect (1K, 2K or 4K at
+   that ratio), or `Custom` width and height within 0.92 to 8.29 megapixels. Check its inputs with `get_node` /
+   `comfy nodes show` first, and save the graph as a recipe in `<scene folder>/recipes/` once it works.
    A recipe the user saved for images (in `<scene folder>/recipes/`) wins when they name it.
 2. **Folder.** One folder for the request:
    `node <skill>/scripts/recipe.mjs folder --root <scene folder> --scene <scene name> --shot still`
@@ -50,6 +51,8 @@ Any others are the user's references (a face, a place, a look). Settings are the
    node <skill>/scripts/recipe.mjs fill <recipe.json> --out <folder>/take-7.json --image <uploaded frame> \
      --prompt-file <folder>/prompt.txt --ratio 16:9 --resolution 2K --seed new --prefix blockout/<scene>/take-7
    ```
+   `--ratio` and `--resolution` are for the Nano Banana node only. A Seedream graph has no ratio or resolution
+   slot (fill would stop on them): leave both out, its size is already in the graph (step 1).
    References: add them to the filled copy as the recipe notes say (LoadImage + ImageBatch chain).
 5. **Run** every take's workflow (references/running.md: upload, submit, wait, download), all submitted at
    once so they run side by side. Poll every 15 to 30 seconds.

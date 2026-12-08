@@ -517,7 +517,7 @@ export class Viewport {
     if (!pose) return;
     const from = { position: this.freeCam.position.clone(), target: this.freeOrbit.target.clone(), fov: this.freeCam.fov, roll: this.freeRoll || 0 };
     this.freeFstop = pose.fstop || null;
-    if (ms <= 0 || matchMedia('(prefers-reduced-motion: reduce)').matches) { this._setFree(pose); return; }
+    if (ms <= 0 || matchMedia('(prefers-reduced-motion: reduce)').matches) { this.glide = null; this._setFree(pose); return; }
     this.glide = { from, to: pose, start: performance.now(), ms };
     this.aim = null;
   }
