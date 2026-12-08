@@ -409,7 +409,7 @@ export function mountImageMode({ viewport, beside, compare, chat }) {
     const step = e.shiftKey ? 0.2 : 0.05;
     const to = { ArrowLeft: wipe - step, ArrowDown: wipe - step, ArrowRight: wipe + step, ArrowUp: wipe + step, Home: 0, End: 1 }[e.key];
     if (to == null) return;
-    e.preventDefault(); wipe = Math.max(0, Math.min(1, to)); paintTake();
+    e.preventDefault(); e.stopPropagation(); wipe = Math.max(0, Math.min(1, to)); paintTake(); // the split only: the playhead stays
   });
   const tvLine = h('div.tv-line', {}, tvGrip);
   const tvLabA = h('span.tv-lab.tv-lab--a', {}, 'Blockout');
