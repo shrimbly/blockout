@@ -933,6 +933,7 @@ test('image mode: the image op keeps the still settings, and takes live outside 
   // a deleted take's id is never given out again, even the latest one: `last` remembers it
   const gone = applyTake(takes, { op: 'remove', id: 'take-2' }, {}, 2);
   assert.deepEqual([gone.takes.length, gone.last, applyTake(gone.takes, { op: 'add', prompt: 'c' }, {}, gone.last).result.id], [0, 2, 'take-3']);
+  assert.throws(() => applyTake(gone.takes, { op: 'add', prompt: 'c', id: 'take-2' }, {}, gone.last), /was used before/); // not by an explicit id either
 });
 
 test('image mode over HTTP: Generate opens takes, the agent fills them, and pending takes hold the session', async () => {
@@ -977,6 +978,8 @@ test('image mode over HTTP: Generate opens takes, the agent fills them, and pend
     await post('/api/undo', {});
     assert.equal((await (await fetch(`${base}/api/takes`)).json()).takes.length, 2);
     assert.equal(JSON.parse(fs.readFileSync(path.join(dir, 'images', 'takes.json'), 'utf8')).last, 2);
+    // a deleted take's id is refused when given explicitly
+    assert.equal((await post('/api/takes', { op: 'add', prompt: 'x', id: 'take-1', source: 'ui' })).ok, false);
     assert.match(cli('take', 'take-1', '--keep'), /kept/);
     assert.match(cli('takes'), /take-1 ★/);
     cli('take', 'take-2', '--rm');

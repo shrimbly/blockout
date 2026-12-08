@@ -416,7 +416,12 @@ export function startServer({ port = 5317, host = '127.0.0.1', scene, quiet = fa
   // ---------- image mode takes: images/takes.json, outside the doc so undo never touches them ----------
   const takesPath = path.join(imagesDir, 'takes.json');
   let takes = [], takesLast = 0; // takesLast: the highest take number ever given out, so ids are never reused
-  try { const t = JSON.parse(fs.readFileSync(takesPath, 'utf8')); takes = t.takes || []; takesLast = t.last || 0; } catch (e) {
+  try {
+    const t = JSON.parse(fs.readFileSync(takesPath, 'utf8'));
+    takes = t.takes || [];
+    // a catalogue from before `last` existed starts from its highest take, so that one is never given out again
+    takesLast = Math.max(t.last || 0, ...takes.map((x) => +(/^take-(\d+)$/.exec(x.id)?.[1] || 0)));
+  } catch (e) {
     if (e.code !== 'ENOENT') console.error(`[canvas] could not read ${takesPath}: ${e.message}`);
   }
   function changeTakes(op) {

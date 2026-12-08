@@ -39,7 +39,7 @@ export function applyTake(list, op, defaults = {}, last = 0) {
     if (!prompt) throw new Error('a take needs a prompt');
     const id = op.id ? String(op.id) : nextTakeId(takes, last);
     if (!/^[a-z0-9][\w-]*$/i.test(id)) throw new Error(`bad take id "${id}"`);
-    if (takes.some((t) => t.id === id)) throw new Error(`take "${id}" already exists`);
+    if (takes.some((t) => t.id === id) || (takeNum(id) && takeNum(id) <= last)) throw new Error(`take "${id}" ${takes.some((t) => t.id === id) ? 'already exists' : 'was used before'}`);
     const pick = (v, ok, d) => (ok(v) ? v : d);
     const take = {
       id, prompt,
