@@ -688,14 +688,22 @@ body.chat-open .imgdock { right: calc(var(--chat-right, 352px) + 12px); }
 .chat-kind.cc-seg { width: 100%; height: 28px; padding: 0; gap: 0; border-radius: 0; background: transparent; }
 .chat-kind.cc-seg > button { position: relative; flex: 1; justify-content: center; gap: 6px; height: 28px; padding: 0 10px 1px; border: 1px solid transparent; border-bottom: 0; border-radius: 12px 12px 0 0; color: var(--cc-text-faint); font-size: 12px; transition: color var(--cc-dur); }
 .chat-kind.cc-seg > button:hover { color: var(--cc-text-dim); }
-.chat-kind.cc-seg > button.is-active { background: var(--cc-surface-solid); border-color: var(--kind-line); color: var(--cc-text); box-shadow: none; transition: border-color var(--cc-dur); }
-.chat-kind > button.is-active::after { content: ""; position: absolute; bottom: 0; width: 10px; height: 10px; pointer-events: none; }
-.chat-kind > button.is-active:first-child::after { left: 100%; background: radial-gradient(circle 10px at 100% 0, transparent 9px, var(--kind-line) 9px, var(--kind-line) 10px, var(--cc-surface-solid) 10.5px); }
-.chat-kind > button.is-active:last-child::after { right: 100%; background: radial-gradient(circle 10px at 0 0, transparent 9px, var(--kind-line) 9px, var(--kind-line) 10px, var(--cc-surface-solid) 10.5px); }
+.chat-kind.cc-seg > button { z-index: 1; background: transparent; }
+.chat-kind.cc-seg > button.is-active { background: transparent; color: var(--cc-text); box-shadow: none; }
+/* the tab itself is one shape under both labels: it slides to the picked side, its fillets trading places */
+.chat-kind-tab { position: absolute; left: 0; bottom: 0; width: 50%; height: 28px; border: 1px solid var(--kind-line); border-bottom: 0; border-radius: 12px 12px 0 0; background: var(--cc-surface-solid); pointer-events: none; transition: transform 300ms var(--cc-ease), border-color var(--cc-dur); }
+.chat-composer[data-kind="image"] .chat-kind-tab { transform: translateX(100%); }
+.chat-kind-tab::before, .chat-kind-tab::after { content: ""; position: absolute; bottom: 0; width: 10px; height: 10px; transition: opacity 300ms var(--cc-ease); }
+.chat-kind-tab::before { right: 100%; background: radial-gradient(circle 10px at 0 0, transparent 9px, var(--kind-line) 9px, var(--kind-line) 10px, var(--cc-surface-solid) 10.5px); }
+.chat-kind-tab::after { left: 100%; background: radial-gradient(circle 10px at 100% 0, transparent 9px, var(--kind-line) 9px, var(--kind-line) 10px, var(--cc-surface-solid) 10.5px); }
+.chat-composer[data-kind="chat"] .chat-kind-tab::before, .chat-composer[data-kind="image"] .chat-kind-tab::after { opacity: 0; }
+@media (prefers-reduced-motion: reduce) { .chat-kind-tab, .chat-kind-tab::before, .chat-kind-tab::after { transition: none; } }
 .chat-kind svg { width: 12px; height: 12px; }
 .chat-composer[data-kind="chat"] > .chat-kind-row:not([hidden]) ~ .chat-input-row { border-top-left-radius: 0; }
 .chat-composer[data-kind="image"] > .chat-kind-row:not([hidden]) ~ .chat-image-slot > .imgc { border-top-right-radius: 0; }
 .chat-kind-row:not([hidden]) ~ .chat-input-row, .chat-kind-row:not([hidden]) ~ .chat-image-slot > .imgc { position: relative; z-index: 1; }
+/* sized like the image prompt: the text starts at the top, attach and send stay at the bottom */
+.chat-kind-row:not([hidden]) ~ .chat-input-row > .chat-input-col { align-self: stretch; }
 .chat-kind-row[hidden], .chat-image-slot[hidden], .chat-input-row[hidden] { display: none; }
 .imgc { display: flex; flex-direction: column; gap: 4px; padding: 6px 6px 6px 8px; border: 1px solid var(--cc-line); border-radius: 12px; background: var(--cc-surface-solid); transition: border-color var(--cc-dur); }
 .imgc:focus-within { border-color: var(--cc-line-strong); }

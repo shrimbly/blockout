@@ -151,22 +151,38 @@ export function mountPrompt(root, { viewport, corner, beside, compare }) {
   const inputRow = h('div.chat-input-row', {}, h('div.chat-input-col', {}, tray, modeChip, input), attachBtn, send);
   // In image mode the composer has two kinds: Chat (talk to the agent as usual) and Image (the image prompt,
   // mounted here by imagemode.js). One chat, one place to type; the switch sits above the input.
+  // the taller image-mode input: a click in its empty space goes to the text
+  inputRow.addEventListener('mousedown', (e) => { if (e.target === inputRow || e.target.classList.contains('chat-input-col')) { e.preventDefault(); input.focus(); } });
   const kindSeg = segmented({ options: [{ value: 'chat', icon: 'chat', label: 'Chat', title: 'Talk to your agent' }, { value: 'image', icon: 'image', label: 'Image prompt', title: 'Describe the image to generate from the frame' }],
     value: 'chat', onChange: (v) => setKind(v, { focus: true }) });
   kindSeg.classList.add('chat-kind');
-  const kindRow = h('div.chat-kind-row', { hidden: true }, kindSeg);
+  const kindTab = h('span.chat-kind-tab', { 'aria-hidden': 'true' });
+  const kindRow = h('div.chat-kind-row', { hidden: true }, kindTab, kindSeg);
   const imageSlot = h('div.chat-image-slot', { hidden: true });
   const composer = h('div.chat-composer', {}, hint, cmdMenu, kindRow, inputRow, fileInput, imageSlot);
   let kind = 'chat';
   function setKind(k, { focus = false } = {}) {
     if (k === 'image' && !imageSlot.firstChild) k = 'chat';
     const changed = k !== kind;
+    // in image mode the two inputs share one size: the one coming in starts at least as tall as the one going out
+    const was = kind === 'image' ? imageSlot.firstElementChild : inputRow;
+    const h0 = changed && !kindRow.hidden ? was?.offsetHeight || 0 : 0;
     kind = k; kindSeg.value = k; composer.dataset.kind = k;
     imageSlot.hidden = k !== 'image';
     inputRow.hidden = k === 'image';
     if (k === 'image') { cmdMenu.hidden = true; hint.hidden = true; }
-    const shown = k === 'image' ? imageSlot : inputRow;
-    if (changed && !matchMedia('(prefers-reduced-motion: reduce)').matches) shown.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 140, easing: 'cubic-bezier(0.2, 0, 0, 1)' });
+    const box = k === 'image' ? imageSlot.firstElementChild : inputRow;
+    for (const el of [inputRow, imageSlot.firstElementChild]) if (el && (el !== box || kindRow.hidden)) el.style.minHeight = '';
+    if (box && h0) box.style.minHeight = `${Math.max(h0, parseFloat(box.style.minHeight) || 0)}px`;
+    // the switch: the tab slides over (CSS); the input under it hands its square corner across with the tab,
+    // and its contents slide in from the side the tab came from
+    if (changed && box && !kindRow.hidden && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      const sq = (side) => (side === 'chat' ? ['0px', '12px'] : ['12px', '0px']);
+      const [fl, fr] = sq(k === 'image' ? 'chat' : 'image'), [tl, tr] = sq(k);
+      const ease = 'cubic-bezier(0.2, 0, 0, 1)', dx = k === 'image' ? 6 : -6;
+      box.animate([{ borderTopLeftRadius: fl, borderTopRightRadius: fr }, { borderTopLeftRadius: tl, borderTopRightRadius: tr }], { duration: 300, easing: ease });
+      for (const c of box.children) c.animate([{ opacity: 0, transform: `translateX(${dx}px)` }, { opacity: 1, transform: 'none' }], { duration: 240, delay: 40, easing: ease, fill: 'backwards' });
+    }
     if (focus) (k === 'image' ? imageSlot.querySelector('textarea') : input)?.focus();
     store.emit('composer', k);
   }
