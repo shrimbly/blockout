@@ -1311,12 +1311,17 @@ try {
   await page.click('.imgd-aspect'); await page.click('.imgm-item:has-text("4:5")'); await page.waitForTimeout(700);
   const f45 = await page.evaluate(() => window.canvas.viewport.shotFrame);
   ok(Math.abs(f45.w / f45.h - 0.8) < 0.02, 'picking 4:5 reframes the still');
+  // Generate pressed while a still camera set by the agent waits for a glide: the take uses that camera
+  await page.evaluate(() => window.canvas.viewport.glideTo({ position: [9, 3, 9], target: [0, 1, 0], fov: 50 }, 3000));
+  await fetch(`http://127.0.0.1:${PORT}/api/op`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ops: { op: 'image', camera: { position: [5, 2, 5], target: [0, 1, 0], fov: 40 } } }) });
+  await page.waitForFunction(() => window.canvas.store.doc.image?.camera?.position?.[0] === 5);
   await page.fill('.imgc-input', 'a red coat at dusk');
   await page.click('.imgc-go');
   await page.waitForSelector('.imgd-take.is-pending', { timeout: 10000 });
   let takes = { takes: [] };
   for (let i = 0; i < 50 && !takes.takes[0]?.request; i++) { takes = await (await fetch(`http://127.0.0.1:${PORT}/api/takes`)).json(); if (!takes.takes[0]?.request) await page.waitForTimeout(100); }
   ok(takes.takes.length === 1 && takes.takes[0].aspect === '4:5' && takes.takes[0].request, 'Generate opens a take and sends the request');
+  ok(Math.abs(takes.takes[0].camera.position[0] - 5) < 0.05 && Math.abs(takes.takes[0].camera.position[2] - 5) < 0.05, `Generate mid-glide uses the agent's still camera (${takes.takes[0].camera.position.join(',')})`);
   const tk = takes.takes[0];
   await fetch(`http://127.0.0.1:${PORT}/api/take/file?id=${tk.id}&name=out.png`, { method: 'POST', body: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64') });
   await page.waitForSelector('.imgd-take.is-new img', { timeout: 5000 });
@@ -1324,8 +1329,14 @@ try {
   ok(await page.isVisible('.take-view .tv-take') && /TAKE 1/.test(await page.textContent('.frame-cap--l')), 'a finished take opens in the frame with its caption');
   await page.keyboard.press('Escape');
   ok(await page.isHidden('.take-view'), 'Esc goes back to the live camera');
+  // leaving image mode while the agent's still camera waits for a glide keeps that camera
+  await page.evaluate(() => window.canvas.viewport.glideTo({ position: [9, 3, 9], target: [0, 1, 0], fov: 50 }, 3000));
+  await fetch(`http://127.0.0.1:${PORT}/api/op`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ops: { op: 'image', camera: { position: [3, 2, 7], target: [0, 1, 0], fov: 40 } } }) });
+  await page.waitForFunction(() => window.canvas.store.doc.image?.camera?.position?.[0] === 3);
   await page.keyboard.press('i');
   await page.waitForTimeout(700);
+  const kept = await page.evaluate(() => window.canvas.store.doc.image.camera.position);
+  ok(Math.abs(kept[0] - 3) < 0.05 && Math.abs(kept[2] - 7) < 0.05, `leaving mid-glide keeps the agent's still camera (${kept.join(',')})`);
   ok(await page.evaluate(() => window.canvas.store.state.mode === 'video' && getComputedStyle(document.getElementById('timeline')).display !== 'none' && document.getElementById('imagedock').hidden), 'I again brings the timeline back');
   ok(await page.isHidden('.chat-kind-row') && await page.isVisible('.chat-input-row'), 'and the chat input is the chat again');
   ok(errors.length === 0, `no page errors${errors.length ? `: ${errors.join(' | ')}` : ''}`);

@@ -186,6 +186,18 @@ export function mountImageMode({ viewport, beside, compare, chat }) {
     savedStill = key;
     if (key !== JSON.stringify(viewport.freePose())) { clearTimeout(stillTimer); viewport.glideTo(cam, reduced() ? 0 : 240); }
   }
+  // a still camera set by someone else that hasn't been applied yet (it landed mid-switch or mid-glide)
+  function pendingStill() {
+    const cam = settings().camera, key = cam && JSON.stringify(cam);
+    return key && key !== savedStill ? { cam, key } : null;
+  }
+  // apply it now, without a glide: Generate must capture that camera, not the pose it is gliding from
+  function settleStill() {
+    const p = pendingStill();
+    if (!p) return;
+    savedStill = p.key; clearTimeout(stillTimer);
+    viewport.glideTo(p.cam, 0);
+  }
   let lastPose = '';
   setInterval(() => {
     if (!isImage() || !store.doc) return;
@@ -280,6 +292,7 @@ export function mountImageMode({ viewport, beside, compare, chat }) {
     try {
       if (!frame) {
         await viewport.loaded();
+        settleStill();
         const [a, b] = aspectOf(aspect);
         const w = a >= b ? FRAME_LONG : Math.round(FRAME_LONG * a / b), hh = a >= b ? Math.round(FRAME_LONG * b / a) : FRAME_LONG;
         const c = viewport.renderShot(store.state.time, w, hh, { view: 'free', grid: false });
@@ -560,7 +573,10 @@ export function mountImageMode({ viewport, beside, compare, chat }) {
   }
   function exitCamera(animate) {
     clearTimeout(stillTimer);
-    if (store.doc) saveStill();
+    // a still camera someone else set and we haven't applied yet stays as they set it
+    const pend = pendingStill();
+    if (pend) savedStill = pend.key;
+    else if (store.doc) saveStill();
     if (videoView === 'shot') {
       // the shot camera takes over: cross-fade from the still so the cut is soft
       if (animate) crossfade();
