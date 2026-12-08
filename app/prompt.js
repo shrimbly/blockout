@@ -161,12 +161,12 @@ export function mountPrompt(root, { viewport, corner, beside, compare }) {
   function setKind(k, { focus = false } = {}) {
     if (k === 'image' && !imageSlot.firstChild) k = 'chat';
     const changed = k !== kind;
-    kind = k; kindSeg.value = k;
+    kind = k; kindSeg.value = k; composer.dataset.kind = k;
     imageSlot.hidden = k !== 'image';
     inputRow.hidden = k === 'image';
     if (k === 'image') { cmdMenu.hidden = true; hint.hidden = true; }
     const shown = k === 'image' ? imageSlot : inputRow;
-    if (changed && !matchMedia('(prefers-reduced-motion: reduce)').matches) shown.animate([{ opacity: 0, transform: 'translateY(4px)' }, { opacity: 1, transform: 'none' }], { duration: 160, easing: 'cubic-bezier(0.2, 0, 0, 1)' });
+    if (changed && !matchMedia('(prefers-reduced-motion: reduce)').matches) shown.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 140, easing: 'cubic-bezier(0.2, 0, 0, 1)' });
     if (focus) (k === 'image' ? imageSlot.querySelector('textarea') : input)?.focus();
     store.emit('composer', k);
   }

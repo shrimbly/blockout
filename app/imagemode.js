@@ -412,11 +412,13 @@ export function mountImageMode({ viewport, beside, compare, chat }) {
   const tvMeta = h('span.tv-meta');
   const useBtn = button({ icon: 'plus', label: 'Add to image prompt', kind: 'primary', onClick: () => { const t = takeById(openId); if (t) { togglePrompt(t); paintTake(); } } });
   useBtn.classList.add('tv-use');
-  const dlBtn = h('a.cc-btn.cc-btn--ghost.tv-dl', { title: 'Download the image' }, icon('download'), h('span.cc-btn__label', {}, 'Download'));
+  const dlBtn = h('a.cc-btn.cc-btn--ghost.tv-dl', { title: 'Download', 'aria-label': 'Download' }, icon('download'));
   const moreBtn = button({ icon: 'more', kind: 'ghost', title: 'More: use this camera, use as a video reference, delete', onClick: () => { fillTakeMenu(); toggleMenu(takeMenu, moreBtn); } });
   const closeBtn = button({ icon: 'close', kind: 'ghost', title: 'Close (Esc)', onClick: () => openTake(null) });
   const tvHead = h('div.tv-head', {}, h('span.tv-names', {}, tvTitle, tvMeta), h('span.cc-spacer'), closeBtn);
-  const tvFoot = h('div.tv-foot', {}, tvSeg, h('span.cc-spacer'), dlBtn, moreBtn, useBtn);
+  // one floating toolbar under the image: view switch | download, more | add to the image prompt
+  tvSeg.classList.add('tv-seg');
+  const tvFoot = h('div.tv-foot', {}, h('div.tv-bar', {}, tvSeg, h('span.tv-sep'), dlBtn, moreBtn, h('span.tv-sep.tv-sep--use'), useBtn));
   const tvCard = h('div.tv-card', { role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Take' }, tvHead, tvBox, tvFoot);
   const tv = h('div.take-view', { hidden: true }, tvCard);
   tv.addEventListener('pointerdown', (e) => { if (e.target === tv) openTake(null); }); // click the dimmed backdrop to close
