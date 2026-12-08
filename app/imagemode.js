@@ -191,10 +191,12 @@ export function mountImageMode({ viewport, beside, compare, chat }) {
   // a still camera set by someone else that hasn't been applied yet (it landed mid-switch or mid-glide)
   let reconciling = null; // the camera reconcileStill is gliding to: still pending until the glide ends
   function pendingStill() {
+    // the doc's camera first: one that changed again mid-glide replaces the glide's target
+    const cam = settings().camera, key = poseKey(cam);
+    if (key && key !== savedStill) return { cam, key };
     if (reconciling && viewport.glide === reconciling.glide) return reconciling;
     reconciling = null;
-    const cam = settings().camera, key = poseKey(cam);
-    return key && key !== savedStill ? { cam, key } : null;
+    return null;
   }
   // apply it now, without a glide: Generate must capture that camera, not the pose it is gliding from
   function settleStill() {
