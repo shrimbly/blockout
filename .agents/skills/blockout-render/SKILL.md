@@ -1,6 +1,6 @@
 ---
 name: blockout-render
-description: Turn a Blockout export (the whole timeline, every shot, as one reference video) into a finished video by running a ComfyUI reference-to-video workflow (Seedance 2.5 or any saved "recipe") on Comfy Cloud or the user's local ComfyUI. Use only when the user asks to render, generate or "run through Comfy / Seedance" a Blockout timeline or shot, asks for another take of a render, asks to upscale a render or the latest chat video (/upscale, SeedVR2), sends an image mode Generate ("Generate images from this frame…": still images with Nano Banana Pro or another image model), or asks to save or adapt a ComfyUI workflow for Blockout. Not for building the scene or camera (that is the blockout skill), and not for general ComfyUI work.
+description: Turn a Blockout export (the whole timeline, every shot, as one reference video) into a finished video by running a ComfyUI reference-to-video workflow (Seedance 2.5 or any saved "recipe") on Comfy Cloud or the user's local ComfyUI. Use only when the user asks to render, generate or "run through Comfy / Seedance" a Blockout timeline or shot, asks for another take of a render, asks to upscale a render or the latest chat video (/upscale, SeedVR2), sends an image mode Generate ("Generate images with ComfyUI…": still images with Nano Banana Pro or another image model), or asks to save or adapt a ComfyUI workflow for Blockout. Not for building the scene or camera (that is the blockout skill), and not for general ComfyUI work.
 ---
 
 # Blockout render
@@ -41,8 +41,8 @@ upscale a render, follows **references/upscale.md** instead of the flow below. T
 
 ## Image mode
 
-A request that starts "Generate images from this frame with ComfyUI (blockout-render skill, image mode)"
-comes from Blockout's image mode: the user framed a still and pressed Generate. It follows
+A request that starts "Generate images with ComfyUI (blockout-render skill, image mode)"
+comes from Blockout's image mode: the user pressed Generate in the image prompt. It follows
 **references/image.md**, not the flow below: pressing Generate was the go (no confirm card, no prompt
 review), it uses the `image-…` recipes, and every take ends with `canvas take <id> --file` or `--fail`.
 

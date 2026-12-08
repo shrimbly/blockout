@@ -1311,40 +1311,57 @@ try {
   await page.click('.imgd-aspect'); await page.click('.imgm-item:has-text("4:5")'); await page.waitForTimeout(700);
   const f45 = await page.evaluate(() => window.canvas.viewport.shotFrame);
   ok(Math.abs(f45.w / f45.h - 0.8) < 0.02, 'picking 4:5 reframes the still');
-  // Generate pressed while a still camera set by the agent waits for a glide: the take uses that camera
+  const getTakes = async () => (await (await fetch(`http://127.0.0.1:${PORT}/api/takes`)).json()).takes;
+  const setStill = (x, z) => fetch(`http://127.0.0.1:${PORT}/api/op`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ops: { op: 'image', camera: { position: [x, 2, z], target: [0, 1, 0], fov: 40 } } }) });
+  // Capture pressed while a still camera set by the agent waits for a glide: the capture uses that camera
   await page.evaluate(() => window.canvas.viewport.glideTo({ position: [9, 3, 9], target: [0, 1, 0], fov: 50 }, 3000));
-  await fetch(`http://127.0.0.1:${PORT}/api/op`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ops: { op: 'image', camera: { position: [5, 2, 5], target: [0, 1, 0], fov: 40 } } }) });
+  await setStill(5, 5);
   await page.waitForFunction(() => window.canvas.store.doc.image?.camera?.position?.[0] === 5);
+  await page.click('.imgd-capture');
+  let caps = [];
+  for (let i = 0; i < 50 && !caps.length; i++) { caps = (await getTakes()).filter((t) => t.capture); if (!caps.length) await page.waitForTimeout(100); }
+  const cap1 = caps[0];
+  ok(cap1 && cap1.status === 'done' && cap1.aspect === '4:5' && cap1.width < cap1.height, `Capture saves the frame to the takes (${JSON.stringify(cap1 && [cap1.status, cap1.aspect, cap1.width, cap1.height])})`);
+  ok(cap1 && Math.abs(cap1.camera.position[0] - 5) < 0.05 && Math.abs(cap1.camera.position[2] - 5) < 0.05, `Capture mid-glide uses the agent's still camera (${cap1?.camera.position.join(',')})`);
+  ok((await fetch(`http://127.0.0.1:${PORT}/images/${cap1.file}`)).status === 200, 'the capture image is served');
+  // nothing goes into the image prompt on its own: the capture's + puts it there
+  ok(await page.locator('.imgc-ref').count() === 0, 'the image prompt starts with no images');
+  await page.hover('.imgd-take');
+  await page.click('.imgd-take .imgd-add');
+  ok(await page.locator('.imgc-ref').count() === 1 && await page.locator('.imgd-take.is-used').count() === 1, 'a capture\'s + adds it to the image prompt');
   await page.fill('.imgc-input', 'a red coat at dusk');
   await page.click('.imgc-go');
-  await page.waitForSelector('.imgd-take.is-pending', { timeout: 10000 });
-  let takes = { takes: [] };
-  for (let i = 0; i < 50 && !takes.takes[0]?.request; i++) { takes = await (await fetch(`http://127.0.0.1:${PORT}/api/takes`)).json(); if (!takes.takes[0]?.request) await page.waitForTimeout(100); }
-  ok(takes.takes.length === 1 && takes.takes[0].aspect === '4:5' && takes.takes[0].request, 'Generate opens a take and sends the request');
-  ok(Math.abs(takes.takes[0].camera.position[0] - 5) < 0.05 && Math.abs(takes.takes[0].camera.position[2] - 5) < 0.05, `Generate mid-glide uses the agent's still camera (${takes.takes[0].camera.position.join(',')})`);
-  const tk = takes.takes[0];
+  let tk;
+  for (let i = 0; i < 50 && !tk?.request; i++) { tk = (await getTakes()).find((t) => !t.capture); if (!tk?.request) await page.waitForTimeout(100); }
+  ok(tk && tk.request && tk.frame === cap1.file && tk.aspect === '4:5' && Math.abs(tk.camera.position[0] - 5) < 0.05, `Generate sends the capture as the layout image (${JSON.stringify(tk && [tk.frame, tk.aspect])})`);
   await fetch(`http://127.0.0.1:${PORT}/api/take/file?id=${tk.id}&name=out.png`, { method: 'POST', body: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64') });
   await page.waitForSelector('.imgd-take.is-new img', { timeout: 5000 });
-  await page.click('.imgd-take');
-  ok(await page.isVisible('.take-view .tv-take') && /TAKE 1/.test(await page.textContent('.frame-cap--l')), 'a finished take opens in the frame with its caption');
+  await page.click('.imgd-take.is-new .imgd-open');
+  const card = await rect('.tv-card'), vw = await page.evaluate(() => [innerWidth, innerHeight]);
+  ok(await page.isVisible('.take-view .tv-take') && Math.abs(card.x + card.w / 2 - vw[0] / 2) < 4 && Math.abs(card.y + card.h / 2 - vw[1] / 2) < 4, 'a finished take opens centered over the dimmed app');
+  ok(await page.textContent('.tv-title') === `Take ${tk.id.slice(5)}` && await page.isVisible('.tv-line') && !(await page.textContent('.tv-meta')).includes(' of '), 'it is titled, with no count, and compares against its layout image');
+  ok(await page.evaluate(() => getComputedStyle(document.querySelector('.tv-box')).cursor) !== 'ew-resize', 'the image keeps the normal cursor; only the line resizes');
   await page.keyboard.press('Escape');
-  ok(await page.isHidden('.take-view'), 'Esc goes back to the live camera');
-  // Generate during the reconcile glide itself (the agent's camera is being glided to) also uses that camera
+  ok(await page.isHidden('.take-view'), 'Esc closes it');
+  // C captures too, during the reconcile glide itself, with the agent's latest camera
   await page.waitForTimeout(400);
   await page.evaluate(() => { window.canvas.viewport.glideTo({ position: [9, 3, 9], target: [0, 1, 0], fov: 50 }, 0); });
-  await fetch(`http://127.0.0.1:${PORT}/api/op`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ops: { op: 'image', camera: { position: [6, 2, 4], target: [0, 1, 0], fov: 40 } } }) });
+  await setStill(6, 4);
   await page.waitForFunction(() => window.canvas.viewport.glide);
-  // and a newer camera that lands during that glide wins over its target
-  await fetch(`http://127.0.0.1:${PORT}/api/op`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ops: { op: 'image', camera: { position: [6, 2, 3], target: [0, 1, 0], fov: 40 } } }) });
+  await setStill(6, 3);
   await page.waitForFunction(() => window.canvas.store.doc.image?.camera?.position?.[2] === 3);
-  await page.fill('.imgc-input', 'mid reconcile');
-  await page.click('.imgc-go');
-  let t2;
-  for (let i = 0; i < 50 && !t2; i++) { t2 = (await (await fetch(`http://127.0.0.1:${PORT}/api/takes`)).json()).takes.find((t) => t.prompt === 'mid reconcile'); if (!t2) await page.waitForTimeout(100); }
-  ok(t2 && Math.abs(t2.camera.position[0] - 6) < 0.05 && Math.abs(t2.camera.position[2] - 3) < 0.05, `Generate during the reconcile glide uses the agent's latest camera (${t2?.camera.position.join(',')})`);
+  await page.locator('#viewport canvas, canvas').first().focus().catch(() => {});
+  await page.keyboard.press('c');
+  for (let i = 0; i < 50 && caps.length < 2; i++) { caps = (await getTakes()).filter((t) => t.capture); if (caps.length < 2) await page.waitForTimeout(100); }
+  ok(caps.length === 2 && Math.abs(caps[1].camera.position[0] - 6) < 0.05 && Math.abs(caps[1].camera.position[2] - 3) < 0.05, `C captures, with the agent's latest camera (${caps[1]?.camera.position.join(',')})`);
+  await page.waitForTimeout(300);
+  await page.click('.imgd-take:last-child .imgd-open');
+  ok(await page.isVisible('.take-view .tv-take') && await page.isHidden('.tv-line') && /^Capture/.test(await page.textContent('.tv-title')), 'a capture opens with no compare');
+  await page.mouse.click(5, 5);
+  ok(await page.isHidden('.take-view'), 'clicking the dimmed backdrop closes it');
   // leaving image mode while the agent's still camera waits for a glide keeps that camera
   await page.evaluate(() => window.canvas.viewport.glideTo({ position: [9, 3, 9], target: [0, 1, 0], fov: 50 }, 3000));
-  await fetch(`http://127.0.0.1:${PORT}/api/op`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ops: { op: 'image', camera: { position: [3, 2, 7], target: [0, 1, 0], fov: 40 } } }) });
+  await setStill(3, 7);
   await page.waitForFunction(() => window.canvas.store.doc.image?.camera?.position?.[0] === 3);
   await page.keyboard.press('i');
   await page.waitForTimeout(700);

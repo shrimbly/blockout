@@ -147,7 +147,7 @@ Image mode (the user frames a still and presses Generate; you run the image mode
   canvas takes [--json]                     the takes: id, status, model, size, aspect, prompt (files in <scene>/images/)
   canvas take <id> --file <image> [--seed n --width w --height h]   the take's image is ready: it shows in the dock
   canvas take <id> --fail "why"             the take could not be made (say why in plain words)
-  canvas take <id> [--keep | --unkeep | --rm]   mark as kept, unmark, or delete; no flag prints the take
+  canvas take <id> [--rm]                    delete the take; no flag prints it
 
 Prompts from the canvas
   canvas wait [--timeout 600] [--json]      block until the user types a prompt in the canvas; prints it.
@@ -345,7 +345,7 @@ function formatPrompt(p) {
   if (p.detail === 'high') lines.push(HIGH_DETAIL);
   if (p.image) {
     const im = p.image;
-    lines.push(`image request from image mode: ${im.count} take${im.count === 1 ? '' : 's'} (${im.takes.join(', ')}), model ${im.model}, ${im.size}, aspect ${im.aspect}. The first image above is the blockout frame from the still camera: it sets the layout, keep it.${im.refs?.length ? ` The other ${im.refs.length} ${im.refs.length === 1 ? 'is a reference' : 'are references'}.` : ''} The user's prompt is the text. Pressing Generate was their go: no confirm card.`);
+    lines.push(`image request from image mode: ${im.count} take${im.count === 1 ? '' : 's'} (${im.takes.join(', ')}), model ${im.model}, ${im.size}, aspect ${im.aspect}. ${im.frame ? `The first image above sets the layout (a capture of the blockout or an earlier take the user picked): keep its layout.${im.refs?.length ? ` The other ${im.refs.length} ${im.refs.length === 1 ? 'is a reference' : 'are references'}.` : ''}` : 'The user added no images: generate from the prompt alone.'} The user's prompt is the text. Pressing Generate was their go: no confirm card.`);
     lines.push(`→ follow the blockout-render skill's image flow (references/image.md). Each take: canvas take <id> --file <image> when it is saved, or canvas take <id> --fail "<why, in plain words>". Then canvas say --reply ${p.id} "<one line>".`);
   }
   if (p.video) lines.push(`video (the latest in the chat): ${p.video.source ? `${p.video.source} (the original; the chat's copy is ${p.video.path})` : `${p.video.path} (the chat's copy)`}`);
@@ -847,7 +847,7 @@ const commands = {
   },
   async take({ pos, flags }) {
     const id = pos[0];
-    if (!id) throw new Error('usage: canvas take <id> --file <image> | --fail "why" | --keep | --unkeep | --rm');
+    if (!id) throw new Error('usage: canvas take <id> --file <image> | --fail "why" | --rm');
     if (flags.file && flags.file !== true) {
       const file = path.resolve(String(flags.file));
       if (!fs.existsSync(file)) throw new Error(`no such file: ${flags.file}`);
@@ -860,8 +860,6 @@ const commands = {
     }
     let change;
     if (flags.fail != null) change = { op: 'update', id, error: flags.fail === true ? 'failed' : String(flags.fail) };
-    else if (flags.keep) change = { op: 'update', id, kept: true };
-    else if (flags.unkeep) change = { op: 'update', id, kept: false };
     else if (flags.rm) change = { op: 'remove', id };
     else {
       const t = (await api('GET', '/api/takes')).takes.find((x) => x.id === id);
@@ -869,7 +867,7 @@ const commands = {
       return out(t);
     }
     const r = await api('POST', '/api/takes', { ...change, source: 'agent' });
-    out(change.op === 'remove' ? `${id} removed` : change.kept != null ? `${id}: ${change.kept ? 'kept' : 'not kept'}` : `${id}: ${r.result.status}`);
+    out(change.op === 'remove' ? `${id} removed` : `${id}: ${r.result.status}`);
   },
   async inbox() {
     const r = await api('GET', '/api/prompts');

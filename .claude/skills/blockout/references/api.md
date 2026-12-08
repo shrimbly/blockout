@@ -248,14 +248,17 @@ removes one. Never read the secrets file, echo a key or ask the user to type one
 ## Image mode
 
 The tab's Video | Image switch (key I, `canvas mode image|video`). In image mode the timeline folds into a dock
-under the frame: the still camera (lens, f/, roll, aspect, thirds, Match shot), the takes, and a prompt with
-Generate. The still camera is the free camera seen through a frame at the image's aspect; it is kept in
-`doc.image.camera`, apart from video's free view. Generate renders the frame to `<scene folder>/images/`,
-opens one take per image and sends a prompt with `image: { takes, frame, refs, prompt, model, size, aspect,
-count }`; the blockout-render skill's references/image.md handles it. Takes are not in the doc (undo never
+under the frame: the still camera (lens, f/, roll, aspect, thirds, Match shot, Capture) and the takes; the chat
+input becomes the image prompt with Generate. The still camera is the free camera seen through a frame at the
+image's aspect; it is kept in `doc.image.camera`, apart from video's free view. Capture (key C) saves the frame
+as it is as a done take with `capture: true`. Nothing goes into the image prompt on its own: the user adds
+captures or takes from the dock (their +), or uploads images. Generate opens one take per image and sends a
+prompt with `image: { takes, frame?, refs, prompt, model, size, aspect, count }`, where `frame` is the first
+image (it sets the layout) and is absent when the user added none; the blockout-render skill's
+references/image.md handles it. Takes are not in the doc (undo never
 drops one): `<scene folder>/images/takes.json`, `canvas takes`, `canvas take <id> --file <png> | --fail "why"
-| --keep | --unkeep | --rm`. A take is `{ id, status: pending|done|failed, prompt, model, size, aspect, camera,
-frame, refs, request, file?, seed?, width?, height?, kept?, seen?, error?, at, doneAt? }`. Takes still pending
+| --rm`. A take is `{ id, status: pending|done|failed, prompt, model, size, aspect, camera?, frame?, refs,
+request, capture?, file?, seed?, width?, height?, seen?, error?, at, doneAt? }`. Takes still pending
 for a request count as a running job, so the Stop hook holds the session until each one is filled or failed.
 
 ## Save / load

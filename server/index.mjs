@@ -759,9 +759,9 @@ export function startServer({ port = 5317, host = '127.0.0.1', scene, quiet = fa
         const frame = inImages(image.frame);
         const refs = (Array.isArray(image.refs) ? image.refs : []).map(inImages).filter(Boolean).slice(0, 3);
         const ids = (Array.isArray(image.takes) ? image.takes : []).map(String).filter((id) => takes.some((t) => t.id === id));
-        if (!frame || !ids.length) return json(res, 400, { ok: false, error: 'an image request needs its frame and takes' });
+        if (!ids.length) return json(res, 400, { ok: false, error: 'an image request needs its takes' });
         img = { takes: ids, frame, refs, prompt: String(image.prompt || '').trim(), model: String(image.model || ''), size: String(image.size || ''), aspect: String(image.aspect || ''), count: ids.length };
-        for (const f of [frame, ...refs]) imgs.push({ file: f, url: `/images/${f}`, path: path.join(imagesDir, f) });
+        for (const f of [frame, ...refs].filter(Boolean)) imgs.push({ file: f, url: `/images/${f}`, path: path.join(imagesDir, f) });
       }
       if ((!text || !String(text).trim()) && !imgs.length && !mods.length) return json(res, 400, { ok: false, error: 'empty prompt' });
       const p = { id: `p${Date.now().toString(36)}`, text: String(text || '').trim(), context: context || {}, status: 'pending', at: Date.now() };

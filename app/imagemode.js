@@ -13,11 +13,10 @@ import { sampleCamera, lensToFov, fovToLens, FSTOP } from '/core/curves.js';
 import { RENDER_REQUEST } from './prompt.js';
 
 // What the agent gets in front of the user's prompt (bin/canvas.mjs adds the take ids and the next steps).
-export const IMAGE_REQUEST = 'Generate images from this frame with ComfyUI (blockout-render skill, image mode). ';
+export const IMAGE_REQUEST = 'Generate images with ComfyUI (blockout-render skill, image mode). ';
 const IN = 420, OUT = 340;                    // the switch, in and out (docs/DESIGN.md: the one exception to 160 ms)
 const EASE = 'cubic-bezier(0.2, 0, 0, 1)';    // --cc-ease
-const REF_MAX = 3;
-const FRAME_LONG = 1536;                       // long side of the blockout frame sent with each Generate
+const REF_MAX = 4; // images in the prompt: the first one sets the layout
 const PROMPT_KEY = 'cc-image-prompt', VIDEO_KEY = 'cc-video-pose', WIPE_KEY = 'cc-take-view';
 const reduced = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
 const ago = (at) => {
@@ -65,21 +64,20 @@ export function mountImageMode({ viewport, beside, compare, chat }) {
   const gridBtn = button({ icon: 'thirds', kind: 'ghost', title: 'Thirds grid over the frame (not in the image)', onClick: () => setImage({ grid: !settings().grid }) });
   const matchLabel = h('span.cc-btn__label');
   const matchBtn = h('button.cc-btn.cc-btn--ghost.imgd-match', { type: 'button', onClick: () => matchShot() }, icon('camera'), matchLabel);
-  const filterSeg = segmented({ options: [{ value: 'all', label: 'All' }, { value: 'kept', label: 'Kept', icon: 'star' }], value: 'all', onChange: () => renderTakes() });
-  filterSeg.classList.add('imgd-filter');
-  const camRow = h('div.imgd-row.imgd-cam', {}, dockSeg, h('span.cc-divider'), lensField, fstopField, rollField, h('span.cc-divider'), aspectBtn, gridBtn, matchBtn, h('span.cc-spacer'), filterSeg);
+  const captureBtn = button({ icon: 'aperture', label: 'Capture', kind: 'primary', title: 'Save the frame as it is to the takes, no generation (C)', onClick: () => capture() });
+  captureBtn.classList.add('imgd-capture');
+  const camRow = h('div.imgd-row.imgd-cam', {}, dockSeg, h('span.cc-divider'), lensField, fstopField, rollField, h('span.cc-divider'), aspectBtn, gridBtn, matchBtn, h('span.cc-spacer'), captureBtn);
 
   // ---------- takes ----------
   const strip = h('div.imgd-strip', { role: 'list' });
-  const stripEmpty = h('div.imgd-empty', {}, 'Write the image prompt in the chat and press Generate. Takes show here as they arrive, saved with the scene.');
+  const EMPTY = 'Press Capture to save the frame here. Add a capture to the image prompt with its + to generate from it.';
+  const stripEmpty = h('div.imgd-empty', {}, EMPTY);
   const takesRow = h('div.imgd-row.imgd-takes', {}, strip, stripEmpty);
 
   // ---------- prompt ----------
-  const frameThumb = h('canvas.imgc-frame-img', { width: 96, height: 54 });
-  const frameChip = h('span.imgc-frame', { title: 'The frame goes with every Generate: it sets the layout of the image' }, frameThumb, h('span.imgc-lock', {}, icon('lock')));
   const refsEl = h('span.imgc-refs');
   const refInput = h('input', { type: 'file', accept: 'image/png,image/jpeg,image/webp', multiple: true, hidden: true });
-  const addRefBtn = button({ icon: 'plus', kind: 'ghost', title: `Add a reference image (up to ${REF_MAX}): a face, a place, a look` });
+  const addRefBtn = button({ icon: 'plus', kind: 'ghost', title: `Upload an image (up to ${REF_MAX}): a face, a place, a look` });
   addRefBtn.classList.add('imgc-add');
   const input = h('textarea.chat-input.imgc-input', { rows: 1, placeholder: 'Describe the image: the look, the light, who is in it…', spellcheck: true, 'aria-label': 'Image prompt' });
   const modelLabel = h('span.cc-btn__label');
@@ -91,7 +89,7 @@ export function mountImageMode({ viewport, beside, compare, chat }) {
   // the image prompt lives in the chat panel, in place of the chat input while the composer is on Image
   // (prompt.js: Chat | Image switch). The frame and the references sit on top, settings and Generate below.
   const composer = h('div.imgc', {},
-    h('div.imgc-refs-row', {}, frameChip, refsEl, addRefBtn, h('span.imgc-frame-note', {}, 'The frame sets the layout'), refInput),
+    h('div.imgc-refs-row', {}, refsEl, addRefBtn, h('span.imgc-frame-note', {}, 'Add a capture from the dock with its +. The first image sets the layout.'), refInput),
     input,
     h('div.imgc-foot', {}, modelBtn, countBtn, h('span.cc-spacer'), genBtn));
   chat?.setImageComposer(composer);
@@ -210,22 +208,9 @@ export function mountImageMode({ viewport, beside, compare, chat }) {
     if (!isImage() || !store.doc) return;
     reconcileStill();
     const p = JSON.stringify(viewport.freePose());
-    if (p !== lastPose) { lastPose = p; keepStill(); thumbDirty = true; }
+    if (p !== lastPose) { lastPose = p; keepStill(); }
     syncCamera();
   }, 250);
-
-  // the frame chip shows the frame as it will be sent, refreshed when the camera settles
-  let thumbDirty = true, thumbAt = 0;
-  function drawThumb() {
-    if (!isImage() || !store.doc || viewport.glide || viewport.frameTween) return;
-    const [a, b] = aspectOf(settings().aspect);
-    const w = 96, hh = Math.round(96 * b / a);
-    if (frameThumb.height !== hh) frameThumb.height = hh;
-    const c = viewport.renderShot(store.state.time, w * 2, hh * 2, { view: 'free', grid: false, dof: false });
-    frameThumb.getContext('2d').drawImage(c, 0, 0, w, hh);
-    thumbDirty = false;
-  }
-  setInterval(() => { if (thumbDirty && performance.now() - thumbAt > 500) { thumbAt = performance.now(); try { drawThumb(); } catch {} } }, 300);
 
   // ---------- references ----------
   let refs = []; // { id, preview, file?, pending, error? }
@@ -251,11 +236,21 @@ export function mountImageMode({ viewport, beside, compare, chat }) {
       r.pending = false; renderRefs();
     }
   }
-  const addRefFile = (file) => { if (refs.length < REF_MAX && !refs.some((r) => r.file === file)) { refs.push({ id: file, preview: `/images/${file}`, file, pending: false }); renderRefs(); } };
+  const inPrompt = (t) => refs.some((r) => r.file === t.file);
+  // a take or capture from the dock, into the image prompt (or out again); the first image sets the layout
+  function togglePrompt(t, { show = true } = {}) {
+    if (t.status !== 'done') return;
+    if (inPrompt(t)) { refs = refs.filter((r) => r.file !== t.file); renderRefs(); renderTakes(); return; }
+    if (refs.length >= REF_MAX) { toast(`The image prompt holds ${REF_MAX} images. Remove one first.`, { ms: 2600 }); return; }
+    refs.push({ id: t.file, preview: `/images/${t.file}`, file: t.file, camera: t.camera, aspect: t.aspect, pending: false });
+    renderRefs(); renderTakes();
+    if (show) chat?.showImage();
+  }
   function renderRefs() {
     refsEl.replaceChildren(...refs.map((r) => h(`span.imgc-ref${r.pending ? '.is-pending' : ''}${r.error ? '.is-error' : ''}`, { title: r.error ? `Upload failed: ${r.error}` : 'Reference image' },
       h('img', { src: r.preview, alt: '' }), r.pending ? h('span.cc-spin') : null,
-      h('button.imgc-ref-x', { type: 'button', 'aria-label': 'Remove reference', title: 'Remove', onClick: () => { refs = refs.filter((x) => x !== r); renderRefs(); } }, icon('close')))));
+      h('button.imgc-ref-x', { type: 'button', 'aria-label': 'Remove image', title: 'Remove', onClick: () => { refs = refs.filter((x) => x !== r); renderRefs(); renderTakes(); } }, icon('close')))));
+    refsEl.firstChild?.setAttribute('title', 'Sets the layout of the image');
     addRefBtn.hidden = refs.length >= REF_MAX;
     refreshGenerate();
   }
@@ -285,31 +280,29 @@ export function mountImageMode({ viewport, beside, compare, chat }) {
     const bad = refs.some((r) => r.error);
     const ready = !!input.value.trim() && !refs.some((r) => r.pending) && !bad && !sending;
     genBtn.disabled = !ready;
-    genBtn.title = !input.value.trim() ? 'Describe the image first' : bad ? 'A reference failed to upload: remove it first' : `Generate ${settings().count} take${settings().count === 1 ? '' : 's'} from this frame (Enter). Each take costs credits`;
+    genBtn.title = !input.value.trim() ? 'Describe the image first' : bad ? 'An image failed to upload: remove it first' : `Generate ${settings().count} take${settings().count === 1 ? '' : 's'} (Enter). Each take costs credits`;
   }
 
   // ---------- Generate ----------
+  // Generate sends the prompt and the images the user put in it (from the dock or uploaded): nothing is added
+  // on its own. The first image sets the layout (the take's "frame", wiped against when the take opens).
   async function generate({ prompt = input.value.trim(), camera, frame, refFiles, aspect, model, size, count } = {}) {
     if (!prompt || sending || (!refFiles && refs.some((r) => r.pending || r.error))) return;
     sending = true; refreshGenerate();
     const s = settings();
+    if (frame === undefined && !refFiles) {
+      const imgs = refs.filter((r) => r.file);
+      frame = imgs[0]?.file || null;
+      refFiles = imgs.slice(1).map((r) => r.file);
+      camera = imgs[0]?.camera || null;
+      aspect ||= imgs[0]?.aspect; // a capture keeps its own aspect, so the layout isn't stretched
+    }
     aspect ||= s.aspect; model ||= s.model; size ||= s.size; count ||= s.count;
-    refFiles ||= refs.filter((r) => r.file).map((r) => r.file);
+    refFiles ||= [];
     const ids = [];
     try {
-      if (!frame) {
-        await viewport.loaded();
-        settleStill();
-        const [a, b] = aspectOf(aspect);
-        const w = a >= b ? FRAME_LONG : Math.round(FRAME_LONG * a / b), hh = a >= b ? Math.round(FRAME_LONG * b / a) : FRAME_LONG;
-        const c = viewport.renderShot(store.state.time, w, hh, { view: 'free', grid: false });
-        camera = viewport.freePose(); // the pose the frame was rendered from, before anything can move it
-        const up = await store.post('/api/image/file', { data: c.toDataURL('image/png'), name: 'frame' });
-        if (!up.ok) throw new Error(up.error || 'could not save the frame');
-        frame = up.file;
-      }
       for (let i = 0; i < count; i++) {
-        const r = await store.post('/api/takes', { op: 'add', prompt, model, size, aspect, camera, frame, refs: refFiles, source: 'ui' });
+        const r = await store.post('/api/takes', { op: 'add', prompt, model, size, aspect, ...(camera ? { camera } : {}), ...(frame ? { frame } : {}), refs: refFiles, source: 'ui' });
         if (!r.ok) throw new Error(r.error);
         ids.push(r.result.id);
       }
@@ -319,7 +312,7 @@ export function mountImageMode({ viewport, beside, compare, chat }) {
       let res;
       try { res = await store.post('/api/prompt', {
         text: IMAGE_REQUEST + prompt,
-        context: { view: 'image', time: +store.state.time.toFixed(3), camera: { ...camera, view: 'image' } },
+        context: { view: 'image', time: +store.state.time.toFixed(3), ...(camera ? { camera: { ...camera, view: 'image' } } : {}) },
         image: { takes: ids, frame, refs: refFiles, prompt, model, size, aspect },
       }); } catch (e) {
         for (const id of ids) store.post('/api/takes', { op: 'update', id, error: 'The request may not have reached your agent', unsent: true, source: 'ui' }).catch(() => {});
@@ -335,151 +328,190 @@ export function mountImageMode({ viewport, beside, compare, chat }) {
     } finally { sending = false; refreshGenerate(); }
   }
 
+  // ---------- Capture: the frame as it is, saved to the takes ----------
+  const CAPTURE_LONG = { '1K': 1024, '2K': 2048, '4K': 4096 };
+  let capturing = false;
+  async function capture() {
+    if (capturing || !store.doc) return;
+    capturing = true; captureBtn.disabled = true;
+    try {
+      settleStill();
+      await viewport.loaded();
+      const s = settings(), [a, b] = aspectOf(s.aspect), long = CAPTURE_LONG[s.size] || 2048;
+      const w = a >= b ? long : Math.round(long * a / b), hh = a >= b ? Math.round(long * b / a) : long;
+      const camera = viewport.freePose();
+      const c = viewport.renderShot(store.state.time, w, hh, { view: 'free', grid: false });
+      shutter();
+      const up = await store.post('/api/image/file', { data: c.toDataURL('image/png'), name: 'capture' });
+      if (!up.ok) throw new Error(up.error || 'could not save the frame');
+      const r = await store.post('/api/takes', { op: 'add', capture: true, file: up.file, aspect: s.aspect, camera, width: w, height: hh, source: 'ui' });
+      if (!r.ok) throw new Error(r.error);
+      await store.post('/api/takes', { op: 'update', id: r.result.id, seen: true, source: 'ui' });
+      strip.scrollTo({ left: strip.scrollWidth, behavior: reduced() ? 'auto' : 'smooth' });
+    } catch (e) {
+      toast(`Could not capture: ${e.message}`, { kind: 'error' });
+    } finally { capturing = false; captureBtn.disabled = false; }
+  }
+  // a quick white flash over the frame, like a shutter
+  function shutter() {
+    const f = viewport.shotFrame;
+    if (!f || reduced()) return;
+    const el = h('div.capture-flash', { style: { left: `${f.x}px`, top: `${f.y}px`, width: `${f.w}px`, height: `${f.h}px` } });
+    document.body.append(el);
+    el.animate([{ opacity: 0.85 }, { opacity: 0 }], { duration: 260, easing: 'cubic-bezier(.2,.7,.3,1)' }).finished.then(() => el.remove(), () => el.remove());
+  }
+
   // ---------- the takes strip ----------
-  const visibleTakes = () => (filterSeg.value === 'kept' ? store.takes.filter((t) => t.kept) : store.takes);
   let tickTimer = 0;
   function renderTakes() {
-    const all = store.takes, list = visibleTakes();
-    const kept = all.filter((t) => t.kept).length;
-    filterSeg.querySelector('[data-value="all"] .cc-seg__label').textContent = `All ${all.length || ''}`.trim();
-    filterSeg.querySelector('[data-value="kept"] .cc-seg__label').textContent = `Kept ${kept || ''}`.trim();
-    filterSeg.hidden = !all.length;
+    const list = store.takes;
     stripEmpty.hidden = !!list.length;
-    stripEmpty.textContent = filterSeg.value === 'kept' && all.length ? 'No kept takes yet. Open a take and press Keep.' : 'Write the image prompt in the chat and press Generate. Takes show here as they arrive, saved with the scene.';
     const atEnd = strip.scrollLeft + strip.clientWidth >= strip.scrollWidth - 8;
     strip.replaceChildren(...list.map((t) => {
       const [a, b] = aspectOf(t.aspect);
       const w = Math.round(Math.max(30, Math.min(104, 48 * a / b)));
-      const cls = `${t.id === openId ? '.is-open' : ''}${t.status === 'pending' ? '.is-pending' : ''}${t.status === 'failed' ? '.is-failed' : ''}${t.status === 'done' && !t.seen ? '.is-new' : ''}`;
-      const el = h(`button.imgd-take${cls}`, { type: 'button', role: 'listitem', style: { width: `${w}px` }, title: `Take ${takeNo(t)}: ${t.prompt}`, onClick: () => openTake(t.id === openId ? null : t.id) },
-        t.status === 'done' ? h('img', { src: `/images/${t.file}`, alt: `Take ${takeNo(t)}`, loading: 'lazy', draggable: false })
+      const done = t.status === 'done', used = done && inPrompt(t);
+      const cls = `${t.id === openId ? '.is-open' : ''}${t.status === 'pending' ? '.is-pending' : ''}${t.status === 'failed' ? '.is-failed' : ''}${done && !t.seen ? '.is-new' : ''}${used ? '.is-used' : ''}`;
+      const name = t.capture ? `Capture ${takeNo(t)}` : `Take ${takeNo(t)}`;
+      const open = h('button.imgd-open', { type: 'button', title: t.capture ? `${name}: open` : `${name}: ${t.prompt}`, onClick: () => openTake(t.id === openId ? null : t.id) },
+        done ? h('img', { src: `/images/${t.file}`, alt: name, loading: 'lazy', draggable: false })
           : t.frame ? h('img.imgd-ghost', { src: `/images/${t.frame}`, alt: '', draggable: false }) : null,
         t.status === 'pending' ? h('span.imgd-clock.cc-mono', { 'data-at': t.at }, clock(Date.now() - t.at)) : null,
         t.status === 'pending' ? h('span.imgd-bar') : null,
         t.status === 'failed' ? h('span.imgd-fail', {}, '!') : null,
-        t.kept ? h('span.imgd-star', {}, icon('starFill')) : null);
-      return el;
+        t.capture ? h('span.imgd-kind', { title: 'Capture' }, icon('aperture')) : null);
+      // + puts it in the image prompt (✓ while it is there): the only way a frame gets into the chat
+      const add = done ? h('button.imgd-add', { type: 'button', 'aria-pressed': used, title: used ? 'In the image prompt: click to remove' : 'Add to the image prompt', onClick: (e) => { e.stopPropagation(); togglePrompt(t); } }, icon(used ? 'check' : 'plus')) : null;
+      return h(`div.imgd-take${cls}`, { role: 'listitem', style: { width: `${w}px` } }, open, add);
     }));
     if (atEnd) strip.scrollLeft = strip.scrollWidth;
     clearInterval(tickTimer);
-    if (all.some((t) => t.status === 'pending')) tickTimer = setInterval(() => {
+    if (list.some((t) => t.status === 'pending')) tickTimer = setInterval(() => {
       for (const c of strip.querySelectorAll('.imgd-clock')) c.textContent = clock(Date.now() - +c.dataset.at);
-      if (openId) placeCaption();
+      if (openId) paintCaption();
     }, 1000);
   }
 
-  // ---------- a take in the frame ----------
+  // ---------- a take, opened: centered over the dimmed app ----------
   let openId = null;
   let view = 'wipe'; try { view = localStorage.getItem(WIPE_KEY) || 'wipe'; } catch {}
   let wipe = 0.5, peek = false;
   const tvImg = h('img.tv-take', { alt: '', draggable: false });
   const tvFrame = h('img.tv-frame', { alt: 'Blockout', draggable: false });
   const tvBefore = h('div.tv-before', {}, tvFrame);
-  const tvLine = h('div.tv-line', {}, h('div.tv-grip', {}, icon('chevronLeft'), icon('chevronRight')));
-  const tvLabA = h('span.tv-lab.tv-lab--a.cc-mono', {}, 'BLOCKOUT');
-  const tvLabB = h('span.tv-lab.tv-lab--b.cc-mono');
-  const tvWait = h('div.tv-wait', {}, h('span.cc-mono.tv-wait-t'), h('span.tv-wait-bar'));
+  const tvGrip = h('div.tv-grip', { title: 'Drag to compare' }, icon('chevronLeft'), icon('chevronRight'));
+  const tvLine = h('div.tv-line', {}, tvGrip);
+  const tvLabA = h('span.tv-lab.tv-lab--a', {}, 'Blockout');
+  const tvLabB = h('span.tv-lab.tv-lab--b', {}, 'Take');
+  const tvWait = h('div.tv-wait', {}, h('span.tv-wait-t'), h('span.tv-wait-bar'));
   const tvFail = h('div.tv-fail');
   const tvBox = h('div.tv-box', {}, tvImg, tvBefore, tvLine, tvLabA, tvLabB, tvWait, tvFail);
-  const tvSeg = segmented({ options: [{ value: 'take', label: 'Take' }, { value: 'wipe', label: 'Wipe', icon: 'wipe' }], value: view, onChange: (v) => { view = v; try { localStorage.setItem(WIPE_KEY, v); } catch {} paintTake(); } });
-  const keepBtn = button({ icon: 'star', label: 'Keep', kind: 'ghost', title: 'Keep this take (shows under Kept)', onClick: () => toggleKeep() });
-  keepBtn.classList.add('tv-keep');
+  const tvSeg = segmented({ options: [{ value: 'take', label: 'Take' }, { value: 'wipe', label: 'Compare', icon: 'wipe' }], value: view, onChange: (v) => { view = v; try { localStorage.setItem(WIPE_KEY, v); } catch {} paintTake(); } });
+  const tvTitle = h('span.tv-title');
+  const tvMeta = h('span.tv-meta');
+  const useBtn = button({ icon: 'plus', label: 'Add to image prompt', kind: 'primary', onClick: () => { const t = takeById(openId); if (t) { togglePrompt(t); paintTake(); } } });
+  useBtn.classList.add('tv-use');
   const dlBtn = h('a.cc-btn.cc-btn--ghost.tv-dl', { title: 'Download the image' }, icon('download'), h('span.cc-btn__label', {}, 'Download'));
-  const moreBtn = button({ icon: 'more', kind: 'ghost', title: 'More: use this camera, use as a video reference, more like this', onClick: () => { fillTakeMenu(); toggleMenu(takeMenu, moreBtn); } });
-  const closeBtn = button({ icon: 'close', kind: 'ghost', title: 'Back to the live camera (Esc)', onClick: () => openTake(null) });
-  const tvLeft = h('div.cc-panel.tv-bar.tv-bar--l', {}, tvSeg);
-  const tvRight = h('div.cc-panel.tv-bar.tv-bar--r', {}, keepBtn, dlBtn, moreBtn, h('span.cc-divider'), closeBtn);
-  const tv = h('div.take-view', { hidden: true }, tvBox, tvLeft, tvRight);
-  const capL = h('span.frame-cap.frame-cap--l.cc-mono');
-  const capR = h('span.frame-cap.frame-cap--r.cc-mono');
-  document.body.append(tv, capL, capR);
+  const moreBtn = button({ icon: 'more', kind: 'ghost', title: 'More: use this camera, use as a video reference, delete', onClick: () => { fillTakeMenu(); toggleMenu(takeMenu, moreBtn); } });
+  const closeBtn = button({ icon: 'close', kind: 'ghost', title: 'Close (Esc)', onClick: () => openTake(null) });
+  const tvHead = h('div.tv-head', {}, h('span.tv-names', {}, tvTitle, tvMeta), h('span.cc-spacer'), closeBtn);
+  const tvFoot = h('div.tv-foot', {}, tvSeg, h('span.cc-spacer'), dlBtn, moreBtn, useBtn);
+  const tvCard = h('div.tv-card', { role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Take' }, tvHead, tvBox, tvFoot);
+  const tv = h('div.take-view', { hidden: true }, tvCard);
+  tv.addEventListener('pointerdown', (e) => { if (e.target === tv) openTake(null); }); // click the dimmed backdrop to close
+  const capL = h('span.frame-cap.frame-cap--l');
+  document.body.append(tv, capL);
 
   const takeById = (id) => store.takes.find((t) => t.id === id);
+  let lastFocus = null;
   function openTake(id) {
     closeMenus();
+    const was = openId;
     openId = id && takeById(id) ? id : null;
     peek = false;
     const t = openId && takeById(openId);
     if (t?.status === 'done' && !t.seen) store.post('/api/takes', { op: 'update', id: t.id, seen: true, source: 'ui' });
     tv.hidden = !openId;
     document.body.classList.toggle('take-open', !!openId);
-    if (openId && !reduced()) tv.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 140, easing: EASE });
+    if (openId && !was) {
+      lastFocus = document.activeElement;
+      if (!reduced()) { tv.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 160, easing: EASE }); tvCard.animate([{ transform: 'scale(.97)' }, { transform: 'none' }], { duration: 200, easing: EASE }); }
+      closeBtn.focus({ preventScroll: true });
+    } else if (!openId && was) lastFocus?.focus?.({ preventScroll: true });
     paintTake(); renderTakes(); refreshSettings();
   }
   function paintTake() {
     const t = openId && takeById(openId);
     if (!t) { if (openId) openTake(null); return; }
     const done = t.status === 'done';
+    const cap = !!t.capture; // a capture is the blockout itself: nothing to compare against
+    const canWipe = done && !cap && !!t.frame;
     tvImg.hidden = !done;
     if (done && tvImg.getAttribute('src') !== `/images/${t.file}`) tvImg.src = `/images/${t.file}`;
     if (t.frame && tvFrame.getAttribute('src') !== `/images/${t.frame}`) tvFrame.src = `/images/${t.frame}`;
-    const w = !done ? 1 : peek ? 1 : view === 'wipe' ? wipe : 0;
+    const w = cap ? 0 : !done ? 1 : !canWipe ? 0 : peek ? 1 : view === 'wipe' ? wipe : 0;
     tvBefore.style.width = `${w * 100}%`;
-    tvBefore.hidden = !t.frame;
+    tvBefore.hidden = !t.frame || cap;
     tvBefore.classList.toggle('is-dim', !done);
-    tvLine.hidden = !done || peek || view !== 'wipe';
+    tvLine.hidden = !canWipe || peek || view !== 'wipe';
     tvLine.style.left = `${wipe * 100}%`;
-    tvLabA.hidden = !done || (view !== 'wipe' && !peek);
-    tvLabB.hidden = !done || peek || view !== 'wipe';
-    tvLabB.textContent = `TAKE ${takeNo(t)}`;
+    tvLabA.hidden = !canWipe || (view !== 'wipe' && !peek);
+    tvLabB.hidden = !canWipe || peek || view !== 'wipe';
     tvWait.hidden = t.status !== 'pending';
     tvFail.hidden = t.status !== 'failed';
     if (t.status === 'failed') tvFail.replaceChildren(h('b', {}, 'Couldn’t generate this take'), h('span', {}, t.error || 'The job failed.'),
-      button({ icon: 'retry', label: 'Try again', title: 'Generate this take again, same frame and prompt', onClick: () => retry(t) }));
+      button({ icon: 'retry', label: 'Try again', title: 'Generate this take again, same images and prompt', onClick: () => retry(t) }));
     tvSeg.value = view;
-    tvLeft.hidden = !done;
-    keepBtn.hidden = dlBtn.hidden = !done;
-    keepBtn.setActive(!!t.kept);
-    keepBtn.querySelector('.cc-btn__label').textContent = t.kept ? 'Kept' : 'Keep';
-    keepBtn.firstChild.replaceWith(icon(t.kept ? 'starFill' : 'star'));
-    if (done) { dlBtn.href = `/images/${t.file}`; dlBtn.download = `${store.doc?.meta.name || 'blockout'}-take-${takeNo(t)}${t.file.slice(t.file.lastIndexOf('.'))}`; }
-    placeTake(); placeCaption();
+    tvSeg.hidden = !canWipe;
+    dlBtn.hidden = useBtn.hidden = !done;
+    const used = done && inPrompt(t);
+    useBtn.querySelector('.cc-btn__label').textContent = used ? 'In the image prompt' : 'Add to image prompt';
+    useBtn.firstChild.replaceWith(icon(used ? 'check' : 'plus'));
+    useBtn.classList.toggle('cc-btn--primary', !used);
+    useBtn.title = used ? 'Click to take it out of the image prompt' : 'Put this image in the image prompt in the chat';
+    if (done) { dlBtn.href = `/images/${t.file}`; dlBtn.download = `${store.doc?.meta.name || 'blockout'}-${cap ? 'capture' : 'take'}-${takeNo(t)}${t.file.slice(t.file.lastIndexOf('.'))}`; }
+    placeTake(); paintCaption();
   }
+  // the card fits the take inside the window, leaving room for its header and footer
   function placeTake() {
-    const f = viewport.shotFrame, t = openId && takeById(openId);
-    if (!f || !t) { tv.hidden = true; return; }
-    tv.hidden = false;
-    Object.assign(tv.style, { left: `${f.x}px`, top: `${f.y}px`, width: `${f.w}px`, height: `${f.h}px` });
-    // the take keeps its own aspect, fitted inside the frame
+    const t = openId && takeById(openId);
+    if (!t) return;
     const [a, b] = aspectOf(t.aspect);
-    const k = Math.min(f.w / a, f.h / b), bw = a * k, bh = b * k;
-    Object.assign(tvBox.style, { left: `${(f.w - bw) / 2}px`, top: `${(f.h - bh) / 2}px`, width: `${bw}px`, height: `${bh}px` });
+    const maxW = Math.max(200, innerWidth - 160), maxH = Math.max(150, innerHeight - 200);
+    const k = Math.min(maxW / a, maxH / b), bw = Math.round(a * k), bh = Math.round(b * k);
+    Object.assign(tvBox.style, { width: `${bw}px`, height: `${bh}px` });
     tvFrame.style.width = `${bw}px`; tvFrame.style.height = `${bh}px`;
   }
+  function paintCaption() {
+    const t = openId && takeById(openId);
+    if (!t) return;
+    tvTitle.textContent = t.capture ? `Capture ${takeNo(t)}` : `Take ${takeNo(t)}`;
+    const px = t.width && t.height ? `${t.width} × ${t.height}` : '';
+    const when = t.status === 'pending' ? `Generating ${clock(Date.now() - t.at)}` : t.status === 'failed' ? 'Failed' : ago(t.doneAt || t.at);
+    tvMeta.textContent = [t.capture ? 'Blockout' : `${IMAGE_MODELS[t.model]?.label || t.model} · ${t.size}`, px, when].filter(Boolean).join(' · ');
+    tvMeta.title = t.capture ? '' : t.prompt;
+    tvWait.firstChild.textContent = `Generating · ${clock(Date.now() - t.at)}`;
+  }
+  // the live caption over the frame (image mode, nothing open)
   function placeCaption() {
     const f = viewport.shotFrame;
     const show = isImage() && !!f && !viewport.frameTween;
-    capL.hidden = capR.hidden = !show;
+    capL.hidden = !show;
     if (!show) return;
-    const t = openId && takeById(openId);
     const s = settings();
-    if (t) {
-      const list = visibleTakes(), i = list.indexOf(t);
-      const px = t.width && t.height ? ` · ${t.width} × ${t.height}` : '';
-      capL.textContent = `TAKE ${takeNo(t)}${i >= 0 ? ` OF ${list.length}` : ''} · ${(IMAGE_MODELS[t.model]?.label || t.model).toUpperCase()} · ${t.size}${px} · ${t.status === 'pending' ? `GENERATING ${clock(Date.now() - t.at)}` : t.status === 'failed' ? 'FAILED' : ago(t.doneAt || t.at).toUpperCase()}`;
-      capR.textContent = 'ESC · BACK TO THE LIVE CAMERA';
-      tvWait.firstChild.textContent = `Generating · ${clock(Date.now() - t.at)}`;
-    } else {
-      capL.textContent = `IMAGE · ${s.aspect} · ${s.size} · LIVE`;
-      capR.textContent = '';
-    }
-    capL.style.left = `${f.x}px`; capL.style.top = `${f.y - 20}px`;
-    capR.style.right = `${innerWidth - f.x - f.w}px`; capR.style.top = `${f.y - 20}px`;
+    capL.textContent = `Image · ${s.aspect} · ${s.size}`;
+    capL.style.left = `${f.x}px`; capL.style.top = `${f.y - 22}px`;
   }
-  // drag anywhere on the take to move the wipe
-  tvBox.addEventListener('pointerdown', (e) => {
-    const t = takeById(openId);
-    if (t?.status !== 'done' || e.button !== 0) return;
-    if (view !== 'wipe') { view = 'wipe'; tvSeg.value = view; }
+  // drag the line (its grip) to move the wipe; the image itself keeps the normal cursor
+  tvLine.addEventListener('pointerdown', (e) => {
+    if (e.button !== 0) return;
     e.preventDefault();
-    tvBox.setPointerCapture(e.pointerId);
+    tvLine.setPointerCapture(e.pointerId);
     const move = (ev) => { const r = tvBox.getBoundingClientRect(); wipe = Math.max(0, Math.min(1, (ev.clientX - r.left) / r.width)); paintTake(); };
-    move(e);
-    const up = () => { tvBox.removeEventListener('pointermove', move); tvBox.removeEventListener('pointerup', up); };
-    tvBox.addEventListener('pointermove', move);
-    tvBox.addEventListener('pointerup', up);
+    const up = () => { tvLine.removeEventListener('pointermove', move); tvLine.removeEventListener('pointerup', up); };
+    tvLine.addEventListener('pointermove', move);
+    tvLine.addEventListener('pointerup', up);
   });
-  const toggleKeep = () => { const t = takeById(openId); if (t) store.post('/api/takes', { op: 'update', id: t.id, kept: !t.kept, source: 'ui' }); };
   let delArmed = 0;
   function fillTakeMenu() {
     const t = takeById(openId);
@@ -487,17 +519,17 @@ export function mountImageMode({ viewport, beside, compare, chat }) {
     const lens = t.camera ? `${Math.round(fovToLens(t.camera.fov))} mm${t.camera.fstop ? ` · f/${t.camera.fstop}` : ''}` : '';
     const item = (ic, label, fn, extra) => h('button.imgm-item', { type: 'button', role: 'menuitem', onClick: fn }, icon(ic), h('span', {}, label), extra ? h('span.imgm-about.imgm-right', {}, extra) : null);
     delArmed = 0;
-    const del = item('trash', 'Delete take', (e) => {
+    const del = item('trash', t.capture ? 'Delete capture' : 'Delete take', (e) => {
       if (!delArmed) { e.stopPropagation(); delArmed = 1; del.querySelector('span').textContent = 'Click again to delete'; return; }
+      if (inPrompt(t)) togglePrompt(t, { show: false });
       store.post('/api/takes', { op: 'remove', id: t.id, source: 'ui' }); openTake(null);
     });
     del.classList.add('is-danger');
     takeMenu.replaceChildren(
       ...(t.camera ? [item('camera', 'Use this camera', () => useCamera(t), lens)] : []),
       item('film', 'Use as a video reference', () => useForVideo(t)),
-      item('retry', 'More like this', () => moreLike(t)),
+      ...(t.capture ? [] : [item('retry', 'More like this', () => moreLike(t)), item('copy', 'Copy prompt', () => navigator.clipboard?.writeText(t.prompt).then(() => toast('Prompt copied', { ms: 1400 }), () => {}))]),
       h('div.imgm-sep'),
-      item('copy', 'Copy prompt', () => navigator.clipboard?.writeText(t.prompt).then(() => toast('Prompt copied', { ms: 1400 }), () => {})),
       del);
   }
   function useCamera(t) {
@@ -507,19 +539,20 @@ export function mountImageMode({ viewport, beside, compare, chat }) {
     setTimeout(keepStill, IN);
   }
   async function useForVideo(t) {
-    const dir = (await store.post('/api/takes', { op: 'update', id: t.id, kept: true, source: 'ui' })).dir || '';
+    const dir = (await fetch('/api/takes').then((r) => r.json()).catch(() => ({}))).dir || '';
+    openTake(null);
     setMode('video');
-    store.emit('compose', { text: `${RENDER_REQUEST}Use the image mode take ${t.id} (${dir}/${t.file}) as a reference image. `, hint: 'Send to start. Nothing costs credits until you confirm.' });
+    store.emit('compose', { text: `${RENDER_REQUEST}Use the image mode ${t.capture ? 'capture' : 'take'} ${t.id} (${dir}/${t.file}) as a reference image. `, hint: 'Send to start. Nothing costs credits until you confirm.' });
   }
   function moreLike(t) {
     openTake(null);
     input.value = t.prompt; autosize();
-    if (t.file) addRefFile(t.file);
+    if (t.file && !inPrompt(t)) togglePrompt(t);
     chat?.showImage();
   }
-  const retry = (t) => generate({ prompt: t.prompt, camera: t.camera, frame: t.frame, refFiles: t.refs || [], aspect: t.aspect, model: t.model, size: t.size, count: 1 });
+  const retry = (t) => generate({ prompt: t.prompt, camera: t.camera, frame: t.frame || null, refFiles: t.refs || [], aspect: t.aspect, model: t.model, size: t.size, count: 1 });
   function stepTake(d) {
-    const list = visibleTakes();
+    const list = store.takes;
     if (!list.length) return;
     const i = list.findIndex((t) => t.id === openId);
     const next = i < 0 ? (d < 0 ? list.length - 1 : 0) : Math.max(0, Math.min(list.length - 1, i + d));
@@ -538,9 +571,11 @@ export function mountImageMode({ viewport, beside, compare, chat }) {
       if (openId) { stop(); return openTake(null); }
       return;
     }
+    if (k === 'c' && !e.shiftKey && !e.altKey) { stop(); if (!e.repeat) capture(); return; }
     if (k === '[' || k === ']') { stop(); return e.shiftKey ? null : stepTake(k === '[' ? -1 : 1); }
     if (k === ' ') { stop(); if (openId && !e.repeat) { peek = true; paintTake(); } return; }
     if (k === 'n' && e.shiftKey) return stop();
+    if (openId && k !== 'tab' && k !== 'enter') return stop(); // the open take holds the keys: nothing moves behind it
     if (VIDEO_ONLY.has(k)) return stop();
   }, true);
   addEventListener('keyup', (e) => { if (e.key === ' ' && peek) { peek = false; paintTake(); } }, true);
@@ -675,12 +710,11 @@ export function mountImageMode({ viewport, beside, compare, chat }) {
   viewport.capture ||= () => { viewport.tick(); return viewport.renderer.domElement.toDataURL('image/jpeg', 0.85); };
   store.on('state', (c) => {
     if (c.lens) syncCamera();
-    if (c.time && isImage()) { refreshSettings(); thumbDirty = true; }
+    if (c.time && isImage()) refreshSettings();
     if (c.mode) { barSeg.value = dockSeg.value = store.state.mode; }
   });
   store.on('doc', () => {
     refreshSettings();
-    thumbDirty = true; // the scene or the aspect may have changed what the frame shows
     if (!isImage()) return;
     viewport.layout();
     reconcileStill();

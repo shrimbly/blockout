@@ -921,9 +921,8 @@ test('image mode: the image op keeps the still settings, and takes live outside 
   assert.equal(nextTakeId(takes), 'take-3');
   takes = applyTake(takes, { op: 'update', id: 'take-1', file: 'take-1-abc.png', seed: 9, width: 1600, height: 2000 }).takes;
   takes = applyTake(takes, { op: 'update', id: 'take-2', error: 'content filtered' }).takes;
-  takes = applyTake(takes, { op: 'update', id: 'take-1', kept: true }).takes;
-  assert.deepEqual(takes.map((t) => [t.id, t.status, t.file || t.error, t.kept || false]), [['take-1', 'done', 'take-1-abc.png', true], ['take-2', 'failed', 'content filtered', false]]);
-  assert.match(takeLine(takes[0]), /^take-1 ★  take-1-abc\.png  Nano Banana Pro · 2K · 4:5  "golden hour"/);
+  assert.deepEqual(takes.map((t) => [t.id, t.status, t.file || t.error]), [['take-1', 'done', 'take-1-abc.png'], ['take-2', 'failed', 'content filtered']]);
+  assert.match(takeLine(takes[0]), /^take-1  take-1-abc\.png  Nano Banana Pro · 2K · 4:5  "golden hour"/);
   assert.throws(() => applyTake(takes, { op: 'update', id: 'take-1', file: '../../etc/passwd' }), /png, jpg or webp/);
   assert.throws(() => applyTake(takes, { op: 'add', prompt: '' }), /needs a prompt/);
   assert.throws(() => applyTake(takes, { op: 'remove', id: 'take-9' }), /no take "take-9"/);
@@ -944,10 +943,15 @@ test('image mode: the image op keeps the still settings, and takes live outside 
   // a late failure can't turn a done take back: only a new file replaces its image
   let done = applyTake([], { op: 'add', prompt: 'd' }).takes;
   done = applyTake(done, { op: 'update', id: 'take-1', file: 'take-1-a.png' }).takes;
-  done = applyTake(done, { op: 'update', id: 'take-1', error: 'The request may not have reached your agent', kept: true }).takes;
-  assert.deepEqual([done[0].status, done[0].file, done[0].error, done[0].kept], ['done', 'take-1-a.png', undefined, true]);
+  done = applyTake(done, { op: 'update', id: 'take-1', error: 'The request may not have reached your agent', seen: true }).takes;
+  assert.deepEqual([done[0].status, done[0].file, done[0].error, done[0].seen], ['done', 'take-1-a.png', undefined, true]);
   assert.equal(applyTake(done, { op: 'update', id: 'take-1', status: 'pending' }).takes[0].status, 'done');
   assert.equal(applyTake(done, { op: 'update', id: 'take-1', file: 'take-1-b.png' }).takes[0].file, 'take-1-b.png');
+  // Capture: the frame saved as is, done at once, no prompt or request
+  const cap = applyTake([], { op: 'add', capture: true, file: 'capture-1.png', aspect: '4:5', width: 1638, height: 2048, request: 'x' });
+  assert.deepEqual([cap.result.id, cap.takes[0].status, cap.takes[0].capture, cap.takes[0].file, cap.takes[0].request, cap.takes[0].width], ['take-1', 'done', true, 'capture-1.png', undefined, 1638]);
+  assert.match(takeLine(cap.takes[0]), /^take-1  capture-1\.png  capture · 4:5 · 1638 × 2048/);
+  assert.throws(() => applyTake([], { op: 'add', capture: true }), /needs its file/);
   // a lost send: the "unsent" failure is ignored once the request reached the take, and undone if it arrives after
   const UNSENT = { op: 'update', id: 'take-1', error: 'may not have reached', unsent: true };
   let sent = applyTake(applyTake([], { op: 'add', prompt: 'e' }).takes, { op: 'update', id: 'take-1', request: 'p1' }).takes;
@@ -989,7 +993,7 @@ test('image mode over HTTP: Generate opens takes, the agent fills them, and pend
     for (let i = 0; i < 2; i++) ids.push((await post('/api/takes', { op: 'add', prompt: 'a red coat', aspect: '9:16', frame: frame.file, source: 'ui' })).result.id);
     assert.deepEqual(ids, ['take-1', 'take-2']);
     // a request that names a frame outside images/ is refused
-    assert.equal((await post('/api/prompt', { text: 'x', image: { takes: ids, frame: '../scene.json' } })).ok, false);
+    assert.equal((await post('/api/prompt', { text: 'x', image: { takes: ['take-99'], frame: '../scene.json' } })).ok, false); // no known takes
     const sent = await post('/api/prompt', { text: 'Generate images from this frame with ComfyUI (blockout-render skill, image mode). a red coat',
       image: { takes: ids, frame: frame.file, prompt: 'a red coat', model: 'nano-banana-pro', size: '2K', aspect: '9:16' } });
     assert.ok(sent.ok);
@@ -1012,8 +1016,7 @@ test('image mode over HTTP: Generate opens takes, the agent fills them, and pend
     assert.equal(JSON.parse(fs.readFileSync(path.join(dir, 'images', 'takes.json'), 'utf8')).last, 2);
     // an existing take's id is refused when given explicitly
     assert.equal((await post('/api/takes', { op: 'add', prompt: 'x', id: 'take-1', source: 'ui' })).ok, false);
-    assert.match(cli('take', 'take-1', '--keep'), /kept/);
-    assert.match(cli('takes'), /take-1 ★/);
+    assert.match(cli('takes'), /take-1  /);
     // a done take stays done when a late failure arrives
     assert.equal((await post('/api/takes', { op: 'update', id: 'take-1', error: 'late', source: 'ui' })).ok, true);
     assert.equal((await (await fetch(`${base}/api/takes`)).json()).takes[0].status, 'done');

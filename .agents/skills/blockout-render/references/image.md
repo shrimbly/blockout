@@ -1,17 +1,19 @@
-# Image mode: stills from the blockout frame
+# Image mode: stills from the blockout
 
 In Blockout's image mode the user frames a still (the free camera, seen through a frame at the image's
-aspect), writes a prompt and presses **Generate**. The app renders the frame, opens one **take** per image
-asked for (they tick in the dock at the bottom while they wait), and sends you one canvas prompt:
+aspect) and presses **Capture** to save the frame to the dock. They put captures (or earlier takes, or
+uploads) into the image prompt in the chat, write a prompt and press **Generate**. The app opens one **take**
+per image asked for (they tick in the dock while they wait) and sends you one canvas prompt:
 
 ```
-[canvas prompt p…] Generate images from this frame with ComfyUI (blockout-render skill, image mode). <their prompt>
-images: <scene folder>/images/frame-….png [, references …]
+[canvas prompt p…] Generate images with ComfyUI (blockout-render skill, image mode). <their prompt>
+images: <scene folder>/images/capture-….png [, references …]
 image request from image mode: 2 takes (take-7, take-8), model nano-banana-pro, 2K, aspect 16:9. …
 ```
 
-The first image is the **blockout frame**: it sets the layout (where things are, the lens, the horizon).
-Any others are the user's references (a face, a place, a look). Settings are the image mode's own:
+The first image, when there is one, sets the **layout** (where things are, the lens, the horizon): usually a
+capture of the blockout. Any others are references (a face, a place, a look). With no images, the request
+says so: generate from the prompt alone (the recipe's image slot left empty). Settings are the image mode's own:
 `canvas image` prints them, `canvas takes` lists every take.
 
 ## Rules for this flow
@@ -31,16 +33,16 @@ Any others are the user's references (a face, a place, a look). Settings are the
 1. **Recipe by model.** `nano-banana-pro` and `nano-banana-2`: the built-in `image-nano-banana-pro` recipe
    (nano-banana-2 sets the node's `model` to `Nano Banana 2 (Gemini 3.1 Flash Image)`: `--set 2.model=…`).
    `seedream-5.5`: no built-in recipe yet. Build the same graph with `ByteDanceSeedreamNodeV3` (model
-   `seedream 5.5`; frame into `images`). Pick its size preset for the take's size and aspect (1K, 2K or 4K at
+   `seedream 5.5`; layout image into `images`). Pick its size preset for the take's size and aspect (1K, 2K or 4K at
    that ratio), or `Custom` width and height within 0.92 to 8.29 megapixels. Check its inputs with `get_node` /
    `comfy nodes show` first, and save the graph as a recipe in `<scene folder>/recipes/` once it works.
    A recipe the user saved for images (in `<scene folder>/recipes/`) wins when they name it.
 2. **Folder.** One folder for the request:
    `node <skill>/scripts/recipe.mjs folder --root <scene folder> --scene <scene name> --shot still`
-   Copy the frame in as `frame.png` and the references under `refs/`.
+   Copy the layout image in as `frame.png` (when there is one) and the references under `refs/`.
 3. **Prompt.** Write `prompt.txt` from the user's prompt. Keep their words and add what the model needs
    to hold the layout, in this shape:
-   "Turn this blockout render into a finished photograph. Keep the composition, camera angle, lens and
+   (with a layout image) "Turn this blockout render into a finished photograph. Keep the composition, camera angle, lens and
    the position and size of every object exactly as in the first image. Grey boxes are placeholders:
    <what each one is, from the scene: `canvas ls`>. <their prompt>. <one line per reference: 'The woman
    looks like the second image.'>"
@@ -48,7 +50,7 @@ Any others are the user's references (a face, a place, a look). Settings are the
    van), never invent things the scene does not have unless the prompt asks for them.
 4. **Fill once per take**, each with a new seed:
    ```bash
-   node <skill>/scripts/recipe.mjs fill <recipe.json> --out <folder>/take-7.json --image <uploaded frame> \
+   node <skill>/scripts/recipe.mjs fill <recipe.json> --out <folder>/take-7.json --image <uploaded layout image> \
      --prompt-file <folder>/prompt.txt --ratio 16:9 --resolution 2K --seed new --prefix blockout/<scene>/take-7
    ```
    `--ratio` and `--resolution` are for the Nano Banana node only. A Seedream graph has no ratio or resolution
@@ -64,7 +66,7 @@ Any others are the user's references (a face, a place, a look). Settings are the
 
 ## Follow-ups that come as plain prompts
 
-- "More like this" in the app puts a take back in the prompt as a reference: same flow, one more reference.
+- "More like this" in the app puts a take back in the prompt: same flow, with that take as an image.
 - "Use as a video reference" starts a normal render request (SKILL.md flow) with the take's path in it:
   use that image as one of the render's reference images.
-- "Try again" on a failed take sends a new request for one take with the same frame, prompt and settings.
+- "Try again" on a failed take sends a new request for one take with the same images, prompt and settings.
