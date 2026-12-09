@@ -1383,9 +1383,13 @@ try {
   ok(caps.length === 2 && Math.abs(caps[1].camera.position[0] - 6) < 0.05 && Math.abs(caps[1].camera.position[2] - 3) < 0.05, `C captures, with the agent's latest camera (${caps[1]?.camera.position.join(',')})`);
   await page.waitForSelector(`.imgc-ref[data-file="${caps[1].file}"]`, { timeout: 3000 });
   ok(await page.locator('.imgc-ref').count() === 2 && (await page.getAttribute('.imgc-ref:first-child', 'data-file')) === caps[1].file, 'C again swaps the new frame in for the old one');
-  // a frame shown in an image request opens as its capture
+  // the images shown on an image request open in the lightbox, as their own set
   await page.click(`.chat-msg--user .chat-img[href$="${cap1.file}"]`);
-  ok(await page.isVisible('.take-view .tv-take') && await page.isHidden('.tv-line') && /^Capture/.test(await page.textContent('.tv-title')), 'a capture opens with no compare');
+  ok(await page.isVisible('.take-view .tv-take') && await page.isHidden('.tv-line') && await page.textContent('.tv-title') === 'Layout', 'a request\'s layout capture opens in the lightbox, with no compare');
+  ok(await page.locator('.tv-reel-item').count() === 2 && await page.isVisible('.tv-reel-wrap'), 'its reel holds the request\'s input images');
+  await page.keyboard.press('ArrowRight');
+  await page.waitForTimeout(350);
+  ok(await page.textContent('.tv-title') === 'Reference 1' && (await page.getAttribute('.tv-take', 'src')).startsWith('/images/'), '→ steps to the photo sent with it');
   await page.mouse.click(5, 5);
   await page.waitForSelector('.take-view', { state: 'hidden', timeout: 2000 }).catch(() => {});
   ok(await page.isHidden('.take-view'), 'clicking the dimmed backdrop closes it');

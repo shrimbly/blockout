@@ -407,7 +407,7 @@ export function mountPrompt(root, { viewport, corner, beside, compare }) {
   function fillPrompt(el, p, st = null) {
     el.title = [p.at ? time(p.at) : '', ctxLine(p.context)].filter(Boolean).join(' · ');
     const imgs = (p.images || []).map((im) => h('a.chat-img', { href: im.url, target: '_blank', rel: 'noopener', title: 'Open image',
-      onClick: (e) => { if (openImage?.(im.file, e.currentTarget.querySelector('img'))) e.preventDefault(); } }, h('img', { src: im.url, alt: '', loading: 'lazy' })));
+      onClick: (e) => { if (openImage?.(im.file, e.currentTarget.querySelector('img'), im.name, p.images)) e.preventDefault(); } }, h('img', { src: im.url, alt: '', loading: 'lazy' })));
     const models = (p.models || []).map((m) => modelChip(m.name || m.file));
     el.replaceChildren(
       ...(imgs.length ? [h('div.chat-imgs', {}, ...imgs)] : []),

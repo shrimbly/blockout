@@ -571,9 +571,13 @@ export function mountImageMode({ viewport, beside, compare, chat }) {
   const capL = h('span.frame-cap.frame-cap--l');
   document.body.append(tv, capL);
 
-  const takeById = (id) => store.takes.find((t) => t.id === id);
+  // a request's input images (its layout capture and photos) browse as their own set: real takes where they are
+  // captures, else plain images ({ plain: true, src })
+  let inputs = null, inputEls = [];
+  const takeById = (id) => store.takes.find((t) => t.id === id) || inputs?.find((t) => t.id === id);
+  const srcOf = (t) => t.src || `/images/${t.file}`;
   // what the gallery steps through: the generated images (and the open capture, if a capture is open)
-  const gallery = () => store.takes.filter((t) => !t.capture && t.status !== 'failed' || t.id === openId);
+  const gallery = () => inputs || store.takes.filter((t) => !t.capture && t.status !== 'failed' || t.id === openId);
   let reelKey = '';
   function paintReel() {
     const list = gallery();
@@ -584,7 +588,7 @@ export function mountImageMode({ viewport, beside, compare, chat }) {
         const [a, b] = aspectOf(t.aspect);
         return h('button.tv-reel-item', { type: 'button', role: 'option', 'data-take': t.id, title: t.capture ? `Capture ${takeNo(t)}` : `Take ${takeNo(t)}`, style: { width: `${Math.round(52 * a / b)}px` },
           onClick: () => goTake(t.id) },
-          t.status === 'done' ? h('img', { src: `/images/${t.file}`, alt: '', loading: 'lazy', draggable: false })
+          t.status === 'done' ? h('img', { src: srcOf(t), alt: '', loading: 'lazy', draggable: false })
             : t.frame ? h('img.is-ghost', { src: `/images/${t.frame}`, alt: '', draggable: false }) : null,
           t.status === 'pending' ? h('span.tv-reel-bar') : null);
       }));
@@ -615,7 +619,8 @@ export function mountImageMode({ viewport, beside, compare, chat }) {
     closeMenus();
     if (!id && openId && !closing && !reduced()) {
       // close: back into its thumbnail when one is on screen, else a quick fade
-      const r = findTile(openId)?.querySelector('img')?.getBoundingClientRect() || origin;
+      const back = inputs ? inputEls[inputs.findIndex((x) => x.id === openId)] : findTile(openId)?.querySelector('img');
+      const r = (back?.isConnected && back.getBoundingClientRect()) || origin;
       const box = tvBox.getBoundingClientRect();
       const seen = r && r.width && r.bottom > 0 && r.top < innerHeight && r.right > 0 && r.left < innerWidth;
       closing = Promise.all([
@@ -631,6 +636,7 @@ export function mountImageMode({ viewport, beside, compare, chat }) {
     }
     if (closing && id) return;
     const was = openId;
+    if (!id) inputs = null;
     if (id && !was) { const o = from || findTile(id)?.querySelector('img'); origin = o?.getBoundingClientRect?.() || null; } // measured now: the tiles re-render below
     openId = id && takeById(id) ? id : null;
     peek = false;
@@ -669,10 +675,10 @@ export function mountImageMode({ viewport, beside, compare, chat }) {
     const t = openId && takeById(openId);
     if (!t) { if (openId) openTake(null); return; }
     const done = t.status === 'done';
-    const cap = !!t.capture; // a capture is the blockout itself: nothing to compare against
+    const cap = !!t.capture || !!t.plain; // a capture is the blockout itself, a photo has no blockout: nothing to compare
     const canWipe = done && !cap && !!t.frame;
     tvImg.hidden = !done;
-    if (done && tvImg.getAttribute('src') !== `/images/${t.file}`) tvImg.src = `/images/${t.file}`;
+    if (done && tvImg.getAttribute('src') !== srcOf(t)) tvImg.src = srcOf(t);
     if (t.frame && tvFrame.getAttribute('src') !== `/images/${t.frame}`) tvFrame.src = `/images/${t.frame}`;
     const w = cap ? 0 : !done ? 1 : !canWipe ? 0 : peek ? 1 : view === 'wipe' ? wipe : 0;
     tvBefore.style.width = `${w * 100}%`;
@@ -689,13 +695,14 @@ export function mountImageMode({ viewport, beside, compare, chat }) {
       button({ icon: 'retry', label: 'Try again', title: 'Generate this take again, same images and prompt', onClick: () => retry(t) }));
     tvSeg.value = view;
     tvSeg.hidden = !canWipe;
-    dlBtn.hidden = useBtn.hidden = !done;
+    dlBtn.hidden = !done; useBtn.hidden = !done || (t.plain && !t.file);
+    moreBtn.hidden = !!t.plain;
     const used = done && inPrompt(t);
     useBtn.querySelector('.cc-btn__label').textContent = used ? 'In the image prompt' : 'Add to image prompt';
     useBtn.firstChild.replaceWith(icon(used ? 'check' : 'plus'));
     useBtn.classList.toggle('cc-btn--primary', !used);
     useBtn.title = used ? 'Click to take it out of the image prompt' : 'Put this image in the image prompt in the chat';
-    if (done) { dlBtn.href = `/images/${t.file}`; dlBtn.download = `${store.doc?.meta.name || 'blockout'}-${cap ? 'capture' : 'take'}-${takeNo(t)}${t.file.slice(t.file.lastIndexOf('.'))}`; }
+    if (done) { dlBtn.href = srcOf(t); dlBtn.download = t.plain ? t.name : `${store.doc?.meta.name || 'blockout'}-${t.capture ? 'capture' : 'take'}-${takeNo(t)}${t.file.slice(t.file.lastIndexOf('.'))}`; }
     placeTake(); paintCaption();
   }
   // the card fits the take inside the window, leaving room for its header and footer
@@ -711,6 +718,14 @@ export function mountImageMode({ viewport, beside, compare, chat }) {
   function paintCaption() {
     const t = openId && takeById(openId);
     if (!t) return;
+    if (inputs) {
+      // an input image: what it does in the request (the first sets the layout)
+      const i = inputs.findIndex((x) => x.id === t.id);
+      tvTitle.textContent = i === 0 && t.capture ? 'Layout' : `Reference ${t.capture || !inputs[0]?.capture ? i + 1 : i}`;
+      tvMeta.textContent = [t.capture ? `Capture ${takeNo(t)} · Blockout` : t.name, t.width && t.height ? `${t.width} × ${t.height}` : ''].filter(Boolean).join(' · ');
+      tvMeta.title = '';
+      return;
+    }
     tvTitle.textContent = t.capture ? `Capture ${takeNo(t)}` : `Take ${takeNo(t)}`;
     const px = t.width && t.height ? `${t.width} × ${t.height}` : '';
     const when = t.status === 'pending' ? `Generating ${clock(Date.now() - t.at)}` : t.status === 'failed' ? 'Failed' : ago(t.doneAt || t.at);
@@ -984,10 +999,21 @@ export function mountImageMode({ viewport, beside, compare, chat }) {
   chat?.setTakesView?.(takesBlock);
   // a frame or reference in an image request opens as its take (Use this camera and the rest are in its ⋯)
   // (an image the agent attached to a reply is a copy: it matches its take by the name it was sent with)
-  chat?.setImageOpen?.((file, from, name) => {
-    const t = store.takes.find((x) => x.file && (x.file === file || x.file === name));
-    if (!t) return false;
-    openTake(t.id, from); return true;
+  chat?.setImageOpen?.((file, from, name, group) => {
+    const match = (f, n) => store.takes.find((x) => x.file && (x.file === f || x.file === n));
+    if (!group) { const t = match(file, name); if (!t) return false; inputs = null; openTake(t.id, from); return true; }
+    // a request's input images: the set it was sent with, in order, captures as their takes
+    if (openId) return true;
+    const imgs = inputEls = [...(from?.closest('.chat-imgs')?.querySelectorAll('img') || [])];
+    inputs = group.map((g, i) => {
+      const t = match(g.file, g.name);
+      if (t) return t;
+      const el = imgs[i], w = el?.naturalWidth, hh = el?.naturalHeight;
+      return { id: `input:${g.file || g.url}`, plain: true, status: 'done', seen: true, src: g.url, name: g.name || g.file || 'image',
+        file: g.url?.startsWith('/images/') ? g.file : null, aspect: w && hh ? `${w}:${hh}` : '1:1', width: w, height: hh };
+    });
+    const at = group.findIndex((g) => g.file === file);
+    openTake(inputs[Math.max(0, at)].id, from); return true;
   });
 
   return { barSeg, setMode, onLayout, toggle: () => setMode(isImage() ? 'video' : 'image'), dock, openTake };
