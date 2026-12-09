@@ -248,11 +248,11 @@ removes one. Never read the secrets file, echo a key or ask the user to type one
 ## Image mode
 
 The tab's Video | Image switch (key I, `canvas mode image|video`). In image mode the timeline folds into a dock
-under the frame: the still camera (lens, f/, roll, aspect, thirds, Match shot, Capture) and the takes; the chat
-input becomes the image prompt with Generate. The still camera is the free camera seen through a frame at the
+under the frame: the still camera (lens, f/, roll, aspect, thirds, Match shot) and Capture; the chat
+input becomes the image prompt with Generate, and each request's takes show under it in the chat. The still camera is the free camera seen through a frame at the
 image's aspect; it is kept in `doc.image.camera`, apart from video's free view. Capture (key C) saves the frame
-as it is as a done take with `capture: true`. Nothing goes into the image prompt on its own: the user adds
-captures or takes from the dock (their +), or uploads images. Generate opens one take per image and sends a
+as it is as a done take with `capture: true` and puts it first in the image prompt as the layout (pressing it again
+swaps in the new frame). The user can also add takes from the chat (Add to prompt) or upload images. Generate opens one take per image and sends a
 prompt with `image: { takes, frame?, refs, prompt, model, size, aspect, count }`, where `frame` is the first
 image (it sets the layout) and is absent when the user added none; the blockout-render skill's
 references/image.md handles it. Takes are not in the doc (undo never

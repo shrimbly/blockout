@@ -406,7 +406,8 @@ export function mountPrompt(root, { viewport, corner, beside, compare }) {
   // One of your messages: its images, its text and (in the open chat) its status.
   function fillPrompt(el, p, st = null) {
     el.title = [p.at ? time(p.at) : '', ctxLine(p.context)].filter(Boolean).join(' · ');
-    const imgs = (p.images || []).map((im) => h('a.chat-img', { href: im.url, target: '_blank', rel: 'noopener', title: 'Open image' }, h('img', { src: im.url, alt: '', loading: 'lazy' })));
+    const imgs = (p.images || []).map((im) => h('a.chat-img', { href: im.url, target: '_blank', rel: 'noopener', title: 'Open image',
+      onClick: (e) => { if (openImage?.(im.file)) e.preventDefault(); } }, h('img', { src: im.url, alt: '', loading: 'lazy' })));
     const models = (p.models || []).map((m) => modelChip(m.name || m.file));
     el.replaceChildren(
       ...(imgs.length ? [h('div.chat-imgs', {}, ...imgs)] : []),
@@ -464,7 +465,7 @@ export function mountPrompt(root, { viewport, corner, beside, compare }) {
   const merge = (ps = [], ms = []) => [...ps.map((p) => ({ at: p.at, p })), ...ms.map((m) => ({ at: m.at, m }))].sort((a, b) => a.at - b.at);
 
   // An image request's takes show right under it in the chat (image mode draws the tiles and keeps them live).
-  let takesView = null;
+  let takesView = null, openImage = null;
   function placeTakes(p, el) {
     if (!takesView || !p.image?.takes?.length || items.has(`${p.id}:takes`)) return;
     const block = takesView(p.image.takes);
@@ -655,6 +656,7 @@ export function mountPrompt(root, { viewport, corner, beside, compare }) {
     setImageComposer: (el) => { imageSlot.replaceChildren(el); if (store.state.mode === 'image') setKind('image'); },
     showImage: () => { if (!open) setOpen(true); setKind('image', { focus: true }); },
     /** image mode draws each image request's takes: (ids) => element; requests already in the chat get theirs now */
+    setImageOpen: (fn) => { openImage = fn; },
     setTakesView: (fn) => { takesView = fn; for (const p of prompts.values()) { const el = items.get(p.id); if (el?.isConnected) placeTakes(p, el); } },
     get kind() { return kind; } };
 }

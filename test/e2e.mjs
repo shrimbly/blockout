@@ -1324,15 +1324,14 @@ try {
   ok(cap1 && cap1.status === 'done' && cap1.aspect === '4:5' && cap1.width < cap1.height, `Capture saves the frame to the takes (${JSON.stringify(cap1 && [cap1.status, cap1.aspect, cap1.width, cap1.height])})`);
   ok(cap1 && Math.abs(cap1.camera.position[0] - 5) < 0.05 && Math.abs(cap1.camera.position[2] - 5) < 0.05, `Capture mid-glide uses the agent's still camera (${cap1?.camera.position.join(',')})`);
   ok((await fetch(`http://127.0.0.1:${PORT}/images/${cap1.file}`)).status === 200, 'the capture image is served');
-  // nothing goes into the image prompt on its own: the capture's + puts it there
-  ok(await page.locator('.imgc-ref').count() === 0, 'the image prompt starts with no images');
-  // a photo first, then the capture: the capture still goes first (it sets the layout and the Compare wipe)
+  // Capture puts the frame straight in the image prompt, as the layout
+  await page.waitForSelector(`.imgc-ref[data-file="${cap1.file}"]`, { timeout: 3000 });
+  ok(await page.locator('.imgc-ref').count() === 1 && await page.isVisible('.imgc-ref .imgc-layout') && await page.isVisible('.chat-image-slot'), 'Capture puts the frame in the image prompt as the layout');
+  ok(await page.locator('#imagedock .imgd-take').count() === 0, 'the dock has no strip of thumbnails');
+  // a photo added after it goes after it: the frame keeps the layout place
   await page.setInputFiles('.imgc input[type=file]', { name: 'face.png', mimeType: 'image/png', buffer: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64') });
-  await page.waitForFunction(() => document.querySelectorAll('.imgc-ref:not(.is-pending)').length === 1);
-  await page.hover('.imgd-strip .imgd-take');
-  await page.click('.imgd-strip .imgd-take .imgd-add');
-  ok(await page.locator('.imgc-ref').count() === 2 && await page.locator('.imgd-take.is-used').count() === 1, 'a capture\'s + adds it to the image prompt');
-  ok((await page.getAttribute('.imgc-ref:first-child img', 'src')).endsWith(cap1.file), 'a capture added after a photo goes first in the image prompt');
+  await page.waitForFunction(() => document.querySelectorAll('.imgc-ref:not(.is-pending)').length === 2);
+  ok((await page.getAttribute('.imgc-ref:first-child img', 'src')).endsWith(cap1.file), 'the frame stays first in the image prompt');
   await page.fill('.imgc-input', 'a red coat at dusk');
   await page.click('.imgc-go');
   let tk;
@@ -1361,8 +1360,10 @@ try {
   await page.keyboard.press('c');
   for (let i = 0; i < 50 && caps.length < 2; i++) { caps = (await getTakes()).filter((t) => t.capture); if (caps.length < 2) await page.waitForTimeout(100); }
   ok(caps.length === 2 && Math.abs(caps[1].camera.position[0] - 6) < 0.05 && Math.abs(caps[1].camera.position[2] - 3) < 0.05, `C captures, with the agent's latest camera (${caps[1]?.camera.position.join(',')})`);
-  await page.waitForTimeout(300);
-  await page.click('.imgd-strip .imgd-take:last-child .imgd-open');
+  await page.waitForSelector(`.imgc-ref[data-file="${caps[1].file}"]`, { timeout: 3000 });
+  ok(await page.locator('.imgc-ref').count() === 2 && (await page.getAttribute('.imgc-ref:first-child', 'data-file')) === caps[1].file, 'C again swaps the new frame in for the old one');
+  // a frame shown in an image request opens as its capture
+  await page.click(`.chat-msg--user .chat-img[href$="${cap1.file}"]`);
   ok(await page.isVisible('.take-view .tv-take') && await page.isHidden('.tv-line') && /^Capture/.test(await page.textContent('.tv-title')), 'a capture opens with no compare');
   await page.mouse.click(5, 5);
   ok(await page.isHidden('.take-view'), 'clicking the dimmed backdrop closes it');

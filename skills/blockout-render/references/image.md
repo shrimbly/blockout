@@ -1,8 +1,8 @@
 # Image mode: stills from the blockout
 
 In Blockout's image mode the user frames a still (the free camera, seen through a frame at the image's
-aspect) and presses **Capture** to save the frame to the dock. They put captures (or earlier takes, or
-uploads) into the image prompt in the chat, write a prompt and press **Generate**. The app opens one **take**
+aspect) and presses **Capture**, which puts the frame in the image prompt in the chat as the layout. They can
+add earlier takes or uploads too, write a prompt and press **Generate**. The app opens one **take**
 per image asked for (they tick in the chat, right under the request, while they wait) and sends you one canvas prompt:
 
 ```

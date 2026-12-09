@@ -64,21 +64,16 @@ export function mountImageMode({ viewport, beside, compare, chat }) {
   const gridBtn = button({ icon: 'thirds', kind: 'ghost', title: 'Thirds grid over the frame (not in the image)', onClick: () => setImage({ grid: !settings().grid }) });
   const matchLabel = h('span.cc-btn__label');
   const matchBtn = h('button.cc-btn.cc-btn--ghost.imgd-match', { type: 'button', onClick: () => matchShot() }, icon('camera'), matchLabel);
-  const captureBtn = button({ icon: 'aperture', label: 'Capture', kind: 'primary', title: 'Save the frame as it is to the takes, no generation (C)', onClick: () => capture() });
+  // one button takes the frame as it is and puts it in the image prompt, where it sets the layout
+  const captureBtn = button({ icon: 'aperture', label: 'Capture', kind: 'primary', title: 'Capture the frame into the image prompt, as the layout (C). Again swaps in the new frame', onClick: () => capture() });
   captureBtn.classList.add('imgd-capture');
   const camRow = h('div.imgd-row.imgd-cam', {}, dockSeg, h('span.cc-divider'), lensField, fstopField, rollField, h('span.cc-divider'), aspectBtn, gridBtn, matchBtn, h('span.cc-spacer'), captureBtn);
 
-  // ---------- takes ----------
-  const strip = h('div.imgd-strip', { role: 'list' });
-  const EMPTY = 'Press Capture to save the frame here. Add a capture to the image prompt with its + to generate from it.';
-  const stripEmpty = h('div.imgd-empty', {}, EMPTY);
-  const takesRow = h('div.imgd-row.imgd-takes', {}, strip, stripEmpty);
 
   // ---------- prompt ----------
   const refsEl = h('span.imgc-refs');
   const refInput = h('input', { type: 'file', accept: 'image/png,image/jpeg,image/webp', multiple: true, hidden: true });
-  const addRefBtn = button({ icon: 'plus', kind: 'ghost', title: `Upload an image (up to ${REF_MAX}): a face, a place, a look` });
-  addRefBtn.classList.add('imgc-add');
+  const addRefBtn = h('button.cc-btn.cc-btn--ghost.imgc-add', { type: 'button', title: `Upload an image (up to ${REF_MAX}): a face, a place, a look` }, icon('plus'), h('span', {}, 'Photo'));
   const input = h('textarea.chat-input.imgc-input', { rows: 1, placeholder: 'Describe the image: the look, the light, who is in it…', spellcheck: true, 'aria-label': 'Image prompt' });
   const modelLabel = h('span.cc-btn__label');
   const modelBtn = h('button.cc-btn.imgc-chip', { type: 'button', title: 'Image model and size', onClick: () => toggleMenu(modelMenu, modelBtn) }, modelLabel, icon('chevronDown'));
@@ -89,12 +84,12 @@ export function mountImageMode({ viewport, beside, compare, chat }) {
   // the image prompt lives in the chat panel, in place of the chat input while the composer is on Image
   // (prompt.js: Chat | Image switch). The frame and the references sit on top, settings and Generate below.
   const composer = h('div.imgc', {},
-    h('div.imgc-refs-row', {}, refsEl, addRefBtn, h('span.imgc-frame-note', {}, 'Add a capture from the dock with its +. The first image sets the layout.'), refInput),
+    h('div.imgc-refs-row', {}, refsEl, addRefBtn, h('span.imgc-frame-note', {}, 'Press Capture (C) to put the frame here as the layout. Add photos with +.'), refInput),
     input,
     h('div.imgc-foot', {}, modelBtn, countBtn, h('span.cc-spacer'), genBtn));
   chat?.setImageComposer(composer);
 
-  const dock = h('div.cc-panel.imgdock', { id: 'imagedock', hidden: true, role: 'region', 'aria-label': 'Image mode' }, camRow, takesRow);
+  const dock = h('div.cc-panel.imgdock', { id: 'imagedock', hidden: true, role: 'region', 'aria-label': 'Image mode' }, camRow);
   document.body.append(dock);
 
   // ---------- menus (they open upward from the dock) ----------
@@ -258,9 +253,13 @@ export function mountImageMode({ viewport, beside, compare, chat }) {
     renderRefs(); renderTakes();
     if (show) chat?.showImage();
   }
+  // a reference is as tall as the Photo button; a frame keeps its shape, so a 16:9 layout reads as one
+  const refWidth = (r) => { if (!r.aspect) return 72; const [a, b] = aspectOf(r.aspect); return Math.round(Math.max(48, Math.min(128, 72 * a / b))); };
   function renderRefs() {
-    refsEl.replaceChildren(...refs.map((r) => h(`span.imgc-ref${r.pending ? '.is-pending' : ''}${r.error ? '.is-error' : ''}`, { title: r.error ? `Upload failed: ${r.error}` : 'Reference image' },
+    refsEl.replaceChildren(...refs.map((r, i) => h(`span.imgc-ref${r.pending ? '.is-pending' : ''}${r.error ? '.is-error' : ''}`, { title: r.error ? `Upload failed: ${r.error}` : 'Reference image', 'data-file': r.file || '',
+      style: { width: `${refWidth(r)}px` } },
       h('img', { src: r.preview, alt: '' }), r.pending ? h('span.cc-spin') : null,
+      i === 0 && r.capture ? h('span.imgc-layout', {}, 'Layout') : null,
       h('button.imgc-ref-x', { type: 'button', 'aria-label': 'Remove image', title: 'Remove', onClick: () => { dropRefs((x) => x === r); renderTakes(); } }, icon('close')))));
     refsEl.firstChild?.setAttribute('title', 'Sets the layout of the image');
     addRefBtn.hidden = refs.length >= REF_MAX;
@@ -334,7 +333,6 @@ export function mountImageMode({ viewport, beside, compare, chat }) {
       }
       if (!res.ok) throw new Error(res.error || 'could not send');
       if (!res.agent) toast('Queued. Your agent picks it up when it is listening.', { ms: 4000 });
-      strip.scrollTo({ left: strip.scrollWidth, behavior: reduced() ? 'auto' : 'smooth' });
     } catch (e) {
       for (const id of ids) store.post('/api/takes', { op: 'remove', id, source: 'ui' }).catch(() => {});
       toast(`Could not generate: ${e.message}`, { kind: 'error' });
@@ -361,10 +359,31 @@ export function mountImageMode({ viewport, beside, compare, chat }) {
       const r = await store.post('/api/takes', { op: 'add', capture: true, file: up.file, aspect: s.aspect, camera, width: w, height: hh, source: 'ui' });
       if (!r.ok) throw new Error(r.error);
       await store.post('/api/takes', { op: 'update', id: r.result.id, seen: true, source: 'ui' });
-      strip.scrollTo({ left: strip.scrollWidth, behavior: reduced() ? 'auto' : 'smooth' });
+      if (!isImage()) return;
+      // into the image prompt as the layout: a new frame takes the place of the one already there
+      const old = refs.filter((x) => x.capture).map((x) => x.file);
+      if (old.length) dropRefs((x) => x.capture);
+      togglePrompt({ status: 'done', file: up.file, camera, aspect: s.aspect, capture: true });
+      fly(c, up.file, old.length > 0);
     } catch (e) {
       toast(`Could not capture: ${e.message}`, { kind: 'error' });
     } finally { capturing = false; captureBtn.disabled = false; }
+  }
+  // the frame flies from the viewport into its place in the image prompt
+  function fly(canvas, file, swapped) {
+    const f = viewport.shotFrame, to = [...refsEl.querySelectorAll('.imgc-ref')].find((x) => x.dataset.file === file);
+    if (!f || !to || reduced()) return;
+    requestAnimationFrame(() => {
+      const r = to.getBoundingClientRect();
+      if (!r.width) return;
+      const el = h('img.imgc-fly', { src: canvas.toDataURL('image/jpeg', 0.7), alt: '', style: { left: `${f.x}px`, top: `${f.y}px`, width: `${f.w}px`, height: `${f.h}px` } });
+      document.body.append(el);
+      to.style.visibility = 'hidden';
+      const sx = r.width / f.w, sy = r.height / f.h;
+      el.animate([{ transform: 'none', borderRadius: '0px', opacity: 1 }, { transform: `translate(${r.left - f.x}px, ${r.top - f.y}px) scale(${sx}, ${sy})`, borderRadius: `${6 / sx}px / ${6 / sy}px`, opacity: 1 }],
+        { duration: 520, easing: 'cubic-bezier(.3,.7,.2,1)', fill: 'forwards' }).finished.finally(() => { el.remove(); to.style.visibility = ''; });
+      if (swapped) toast('Swapped in the new frame', { ms: 1600 });
+    });
   }
   // a quick white flash over the frame, like a shutter
   function shutter() {
@@ -375,7 +394,7 @@ export function mountImageMode({ viewport, beside, compare, chat }) {
     el.animate([{ opacity: 0.85 }, { opacity: 0 }], { duration: 260, easing: 'cubic-bezier(.2,.7,.3,1)' }).finished.then(() => el.remove(), () => el.remove());
   }
 
-  // ---------- takes: captures in the dock strip, generated takes in the chat under their request ----------
+  // ---------- takes: in the chat, under the image request that made them ----------
   // One tile, the same in both places: click opens it, + puts it in the image prompt (✓ while it is there).
   function tileOf(t, height) {
     const [a, b] = aspectOf(t.aspect);
@@ -390,7 +409,8 @@ export function mountImageMode({ viewport, beside, compare, chat }) {
       t.status === 'pending' ? h('span.imgd-bar') : null,
       t.status === 'failed' ? h('span.imgd-fail', { title: t.error || 'Failed' }, '!') : null,
       t.capture ? h('span.imgd-kind', { title: 'Capture' }, icon('aperture')) : null);
-    const add = done ? h('button.imgd-add', { type: 'button', 'aria-pressed': used, title: used ? 'In the image prompt: click to remove' : 'Add to the image prompt', onClick: (e) => { e.stopPropagation(); togglePrompt(t); } }, icon(used ? 'check' : 'plus')) : null;
+    const add = done ? h('button.imgd-add', { type: 'button', 'aria-pressed': used, title: used ? 'In the image prompt: click to remove' : 'Add to the image prompt', onClick: (e) => { e.stopPropagation(); togglePrompt(t); } },
+      icon(used ? 'check' : 'plus'), height > 60 ? h('span', {}, used ? 'In prompt' : 'Add to prompt') : null) : null;
     return h(`div.imgd-take${cls}`, { role: 'listitem', 'data-take': t.id, style: { width: `${w}px`, ...(height > 60 ? { height: `${height}px` } : {}) } }, open, add);
   }
   const findTile = (id) => id && [...document.querySelectorAll('.imgd-take')].find((x) => x.dataset.take === id);
@@ -412,19 +432,11 @@ export function mountImageMode({ viewport, beside, compare, chat }) {
 
   let tickTimer = 0;
   function renderTakes() {
-    const list = store.takes.filter((t) => t.capture);
-    stripEmpty.hidden = !!list.length;
-    const atEnd = strip.scrollLeft + strip.clientWidth >= strip.scrollWidth - 8;
-    // focus on a tile survives the re-render: the same take's new button, else the first, else Capture
+    // focus on a tile survives the re-render: the same take's new button
     const had = document.activeElement?.closest?.('.imgd-take') ? document.activeElement : null;
-    const hadTake = had?.closest('.imgd-take')?.dataset.take, hadAdd = !!had?.classList.contains('imgd-add'), inStrip = strip.contains(had);
-    strip.replaceChildren(...list.map((t) => tileOf(t, 46)));
-    if (atEnd) strip.scrollLeft = strip.scrollWidth;
+    const hadTake = had?.closest('.imgd-take')?.dataset.take, hadAdd = !!had?.classList.contains('imgd-add');
     for (const b of blocks) if (b.isConnected) paintBlock(b); else blocks.delete(b);
-    if (had && !openId) {
-      const tile = findTile(hadTake);
-      (tile?.querySelector(hadAdd ? '.imgd-add' : '.imgd-open') || (inStrip ? strip.querySelector('.imgd-open') || captureBtn : null))?.focus({ preventScroll: true });
-    }
+    if (had && !openId) findTile(hadTake)?.querySelector(hadAdd ? '.imgd-add' : '.imgd-open')?.focus({ preventScroll: true });
     clearInterval(tickTimer);
     if (store.takes.some((t) => t.status === 'pending')) tickTimer = setInterval(() => {
       for (const c of document.querySelectorAll('.imgd-clock')) c.textContent = clock(Date.now() - +c.dataset.at);
@@ -489,9 +501,9 @@ export function mountImageMode({ viewport, beside, compare, chat }) {
     }
     paintTake(); renderTakes(); refreshSettings();
     if (!openId && was) {
-      // the strip re-renders, so the opener is a new button: focus its replacement, or the strip if it's gone
+      // the tiles re-render, so the opener is a new button: focus its replacement, else Capture
       const tile = findTile(lastFocusTake);
-      const to = tile?.querySelector('.imgd-open') || (lastFocus?.isConnected ? lastFocus : strip.querySelector('.imgd-open') || captureBtn);
+      const to = tile?.querySelector('.imgd-open') || (lastFocus?.isConnected ? lastFocus : captureBtn);
       to?.focus?.({ preventScroll: true });
       lastFocus = lastFocusTake = null;
     }
@@ -614,7 +626,7 @@ export function mountImageMode({ viewport, beside, compare, chat }) {
     const i = list.findIndex((t) => t.id === openId);
     const next = i < 0 ? (d < 0 ? list.length - 1 : 0) : Math.max(0, Math.min(list.length - 1, i + d));
     openTake(list[next].id);
-    strip.querySelector('.is-open')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    document.querySelector('.imgd-take.is-open')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   }
 
   // ---------- keys in image mode ----------
@@ -809,7 +821,9 @@ export function mountImageMode({ viewport, beside, compare, chat }) {
   });
   const onLayout = () => { if (openId) placeTake(); placeCaption(); };
   autosize(); renderRefs(); renderTakes();
-  chat?.setTakesView?.(takesBlock); // after everything a tile reads is set up: the chat backfills its requests now
+  chat?.setTakesView?.(takesBlock);
+  // a frame or reference in an image request opens as its take (Use this camera and the rest are in its ⋯)
+  chat?.setImageOpen?.((file) => { const t = store.takes.find((x) => x.file === file); if (!t) return false; openTake(t.id); return true; }); // after everything a tile reads is set up: the chat backfills its requests now
 
   return { barSeg, setMode, onLayout, toggle: () => setMode(isImage() ? 'video' : 'image'), dock, openTake };
 }
