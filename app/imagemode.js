@@ -486,7 +486,7 @@ export function mountImageMode({ viewport, beside, compare, chat }) {
     const done = t.status === 'done', used = done && inPrompt(t);
     const cls = `${t.id === openId ? '.is-open' : ''}${t.status === 'pending' ? '.is-pending' : ''}${t.status === 'failed' ? '.is-failed' : ''}${done && !t.seen ? '.is-new' : ''}${used ? '.is-used' : ''}`;
     const name = t.capture ? `Capture ${takeNo(t)}` : `Take ${takeNo(t)}`;
-    const open = h('button.imgd-open', { type: 'button', title: t.capture ? `${name}: open` : `${name}: ${t.prompt}`, onClick: () => openTake(t.id === openId ? null : t.id) },
+    const open = h('button.imgd-open', { type: 'button', title: t.capture ? `${name}: open` : `${name}: ${t.prompt}`, onClick: (e) => openTake(t.id === openId ? null : t.id, e.currentTarget.querySelector('img')) },
       done ? h('img', { src: `/images/${t.file}`, alt: name, loading: 'lazy', draggable: false })
         : t.frame ? h('img.imgd-ghost', { src: `/images/${t.frame}`, alt: '', draggable: false }) : null,
       t.status === 'pending' ? h('span.imgd-clock.cc-mono', { 'data-at': t.at }, clock(Date.now() - t.at)) : null,
@@ -561,16 +561,77 @@ export function mountImageMode({ viewport, beside, compare, chat }) {
   tvSeg.classList.add('tv-seg');
   const tvFoot = h('div.tv-foot', {}, h('div.tv-bar', {}, tvSeg, h('span.tv-sep'), dlBtn, moreBtn, h('span.tv-sep.tv-sep--use'), useBtn));
   const tvCard = h('div.tv-card', { role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Take' }, tvHead, tvBox, tvFoot);
-  const tv = h('div.take-view', { hidden: true }, tvCard);
+  // the reel: every generated image, oldest first, the open one in the middle; arrows step through it
+  const tvReel = h('div.tv-reel', { role: 'listbox', 'aria-label': 'Generated images' });
+  const tvReelWrap = h('div.tv-reel-wrap', {}, tvReel);
+  const tvPrev = h('button.tv-nav.tv-nav--prev', { type: 'button', 'aria-label': 'Previous image', title: 'Previous (←)', onClick: () => stepTake(-1) }, icon('chevronLeft'));
+  const tvNext = h('button.tv-nav.tv-nav--next', { type: 'button', 'aria-label': 'Next image', title: 'Next (→)', onClick: () => stepTake(1) }, icon('chevronRight'));
+  const tv = h('div.take-view', { hidden: true }, tvCard, tvPrev, tvNext, tvReelWrap);
   tv.addEventListener('pointerdown', (e) => { if (e.target === tv) openTake(null); }); // click the dimmed backdrop to close
   const capL = h('span.frame-cap.frame-cap--l');
   document.body.append(tv, capL);
 
   const takeById = (id) => store.takes.find((t) => t.id === id);
+  // what the gallery steps through: the generated images (and the open capture, if a capture is open)
+  const gallery = () => store.takes.filter((t) => !t.capture && t.status !== 'failed' || t.id === openId);
+  let reelKey = '';
+  function paintReel() {
+    const list = gallery();
+    const key = list.map((t) => `${t.id}:${t.status}:${t.file || ''}`).join(',');
+    if (key !== reelKey) {
+      reelKey = key;
+      tvReel.replaceChildren(...list.map((t) => {
+        const [a, b] = aspectOf(t.aspect);
+        return h('button.tv-reel-item', { type: 'button', role: 'option', 'data-take': t.id, title: t.capture ? `Capture ${takeNo(t)}` : `Take ${takeNo(t)}`, style: { width: `${Math.round(52 * a / b)}px` },
+          onClick: () => goTake(t.id) },
+          t.status === 'done' ? h('img', { src: `/images/${t.file}`, alt: '', loading: 'lazy', draggable: false })
+            : t.frame ? h('img.is-ghost', { src: `/images/${t.frame}`, alt: '', draggable: false }) : null,
+          t.status === 'pending' ? h('span.tv-reel-bar') : null);
+      }));
+    }
+    let on = null;
+    for (const b of tvReel.children) { const is = b.dataset.take === openId; b.classList.toggle('is-on', is); b.setAttribute('aria-selected', is); if (is) on = b; }
+    tvReelWrap.hidden = list.length < 2;
+    const i = list.findIndex((t) => t.id === openId);
+    tvPrev.hidden = i <= 0; tvNext.hidden = i < 0 || i >= list.length - 1;
+    if (on) requestAnimationFrame(() => tvReel.scrollTo({ left: on.offsetLeft + on.offsetWidth / 2 - tvReel.clientWidth / 2, behavior: reduced() || !reelShown ? 'auto' : 'smooth' }));
+    reelShown = true;
+  }
+  let reelShown = false;
+  // step to another image: the new one slides in from the side it comes from
+  function goTake(id, dir) {
+    if (!id || id === openId) return;
+    const list = gallery(), from = list.findIndex((t) => t.id === openId), to = list.findIndex((t) => t.id === id);
+    const d = dir || (to > from ? 1 : -1);
+    openTake(id);
+    if (!reduced()) {
+      tvBox.animate([{ transform: `translateX(${d * 48}px) scale(.985)`, opacity: 0 }, { transform: 'none', opacity: 1 }], { duration: 300, easing: EASE });
+      tvHead.animate([{ opacity: .3 }, { opacity: 1 }], { duration: 240, easing: EASE });
+    }
+  }
   let lastFocus = null, lastFocusTake = null;
-  function openTake(id) {
+  let origin = null, closing = null; // the thumbnail the take opened from: it zooms out of it and back into it
+  function openTake(id, from) {
     closeMenus();
+    if (!id && openId && !closing && !reduced()) {
+      // close: back into its thumbnail when one is on screen, else a quick fade
+      const r = findTile(openId)?.querySelector('img')?.getBoundingClientRect() || origin;
+      const box = tvBox.getBoundingClientRect();
+      const seen = r && r.width && r.bottom > 0 && r.top < innerHeight && r.right > 0 && r.left < innerWidth;
+      closing = Promise.all([
+        tv.animate([{ backgroundColor: getComputedStyle(tv).backgroundColor }, { backgroundColor: 'rgba(14,14,13,0)' }], { duration: 220, easing: EASE, fill: 'forwards' }).finished,
+        tv.animate([{ backdropFilter: 'blur(8px)' }, { backdropFilter: 'blur(0px)' }], { duration: 220, easing: EASE, fill: 'forwards' }).finished,
+        tvBox.animate(seen ? [{ transform: 'none' }, { transform: zoomFrom(box, r) }] : [{ transform: 'none', opacity: 1 }, { transform: 'scale(.96)', opacity: 0 }], { duration: seen ? 260 : 180, easing: EASE, fill: 'forwards' }).finished,
+        ...[tvHead, tvFoot, tvReelWrap, tvPrev, tvNext].map((el) => el.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 140, easing: EASE, fill: 'forwards' }).finished),
+      ]).catch(() => {}).finally(() => {
+        for (const el of [tv, tvBox, tvHead, tvFoot, tvReelWrap, tvPrev, tvNext]) el.getAnimations().forEach((a) => a.cancel());
+        closing = 'done'; openTake(null); closing = null;
+      });
+      return;
+    }
+    if (closing && id) return;
     const was = openId;
+    if (id && !was) { const o = from || findTile(id)?.querySelector('img'); origin = o?.getBoundingClientRect?.() || null; } // measured now: the tiles re-render below
     openId = id && takeById(id) ? id : null;
     peek = false;
     const t = openId && takeById(openId);
@@ -580,10 +641,20 @@ export function mountImageMode({ viewport, beside, compare, chat }) {
     if (openId && !was) {
       lastFocus = document.activeElement;
       lastFocusTake = lastFocus?.closest?.('.imgd-take')?.dataset.take || null;
-      if (!reduced()) { tv.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 160, easing: EASE }); tvCard.animate([{ transform: 'scale(.97)' }, { transform: 'none' }], { duration: 200, easing: EASE }); }
+      reelShown = false;
       closeBtn.focus({ preventScroll: true });
     }
     paintTake(); renderTakes(); refreshSettings();
+    if (openId) paintReel();
+    if (openId && !was && !reduced()) {
+      // open: the image grows out of the thumbnail that was clicked, the rest fades in around it
+      const r = origin, box = tvBox.getBoundingClientRect();
+      tv.animate([{ backgroundColor: 'rgba(14,14,13,0)', backdropFilter: 'blur(0px)' }, { backgroundColor: getComputedStyle(tv).backgroundColor, backdropFilter: 'blur(8px)' }], { duration: 260, easing: EASE });
+      if (r?.width) tvBox.animate([{ transform: zoomFrom(box, r), borderRadius: '8px' }, { transform: 'none', borderRadius: '6px' }], { duration: 380, easing: 'cubic-bezier(.2,.8,.2,1)' });
+      else tvBox.animate([{ transform: 'scale(.96)', opacity: 0 }, { transform: 'none', opacity: 1 }], { duration: 240, easing: EASE });
+      for (const [el, delay] of [[tvHead, 120], [tvFoot, 160], [tvPrev, 200], [tvNext, 200]]) el.animate([{ opacity: 0, transform: 'translateY(6px)' }, { opacity: 1, transform: 'none' }], { duration: 260, delay, easing: EASE, fill: 'backwards' });
+      tvReelWrap.animate([{ opacity: 0, transform: 'translate(-50%, 16px)' }, { opacity: 1, transform: 'translate(-50%, 0)' }], { duration: 320, delay: 140, easing: EASE, fill: 'backwards' });
+    }
     if (!openId && was) {
       // the tiles re-render, so the opener is a new button: focus its replacement, else Capture
       const tile = findTile(lastFocusTake);
@@ -592,6 +663,8 @@ export function mountImageMode({ viewport, beside, compare, chat }) {
       lastFocus = lastFocusTake = null;
     }
   }
+  // the transform that puts a box (its rect now) over another rect, from its top-left corner
+  const zoomFrom = (box, r) => `translate(${r.left - box.left}px, ${r.top - box.top}px) scale(${r.width / box.width}, ${r.height / box.height})`;
   function paintTake() {
     const t = openId && takeById(openId);
     if (!t) { if (openId) openTake(null); return; }
@@ -630,7 +703,7 @@ export function mountImageMode({ viewport, beside, compare, chat }) {
     const t = openId && takeById(openId);
     if (!t) return;
     const [a, b] = aspectOf(t.aspect);
-    const maxW = Math.max(200, innerWidth - 160), maxH = Math.max(150, innerHeight - 200);
+    const maxW = Math.max(200, innerWidth - 200), maxH = Math.max(150, innerHeight - (gallery().length > 1 ? 300 : 200));
     const k = Math.min(maxW / a, maxH / b), bw = Math.round(a * k), bh = Math.round(b * k);
     Object.assign(tvBox.style, { width: `${bw}px`, height: `${bh}px` });
     tvFrame.style.width = `${bw}px`; tvFrame.style.height = `${bh}px`;
@@ -705,18 +778,19 @@ export function mountImageMode({ viewport, beside, compare, chat }) {
   }
   const retry = (t) => generate({ prompt: t.prompt, camera: t.camera, frame: t.frame || null, refFiles: t.refs || [], aspect: t.aspect, model: t.model, size: t.size, count: 1 });
   function stepTake(d) {
-    const list = store.takes;
+    const list = gallery();
     if (!list.length) return;
     const i = list.findIndex((t) => t.id === openId);
     const next = i < 0 ? (d < 0 ? list.length - 1 : 0) : Math.max(0, Math.min(list.length - 1, i + d));
-    openTake(list[next].id);
+    if (!openId) return openTake(list[next].id);
+    goTake(list[next].id, d);
     document.querySelector('.imgd-take.is-open')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   }
 
   // ---------- keys in image mode ----------
   const VIDEO_ONLY = new Set(['k', 'c', 'home', 'end', 'arrowleft', 'arrowright']);
   addEventListener('keydown', (e) => {
-    if (!isImage() || e.target.closest?.('input, select, textarea, [contenteditable]') || e.metaKey || e.ctrlKey) return;
+    if ((!isImage() && !openId) || e.target.closest?.('input, select, textarea, [contenteditable]') || e.metaKey || e.ctrlKey) return;
     const k = e.key.toLowerCase();
     const stop = () => { e.preventDefault(); e.stopImmediatePropagation(); };
     if (k === 'escape') {
@@ -724,12 +798,14 @@ export function mountImageMode({ viewport, beside, compare, chat }) {
       if (openId) { stop(); return openTake(null); }
       return;
     }
-    if (k === 'c' && !e.shiftKey && !e.altKey) { stop(); if (!e.repeat) capture(); return; }
+    if (openId && (k === 'arrowleft' || k === 'arrowright') && e.target !== tvGrip) { stop(); return stepTake(k === 'arrowleft' ? -1 : 1); }
+    if (!isImage() && openId) { if (k === 'tab' || k === 'enter' || k === ' ') { /* handled below */ } else return stop(); }
+    if (k === 'c' && !e.shiftKey && !e.altKey) { stop(); if (!e.repeat && isImage()) capture(); return; }
     if (k === '[' || k === ']') { stop(); return e.shiftKey ? null : stepTake(k === '[' ? -1 : 1); }
     if (k === ' ') { stop(); if (openId && !e.repeat) { peek = true; paintTake(); } return; }
     if (k === 'n' && e.shiftKey) return stop();
     if (openId && k === 'tab') { // keep focus inside the open take (and its menu)
-      const scope = [...tvCard.querySelectorAll('button, a[href], [tabindex="0"]'), ...(takeMenu.hidden ? [] : takeMenu.querySelectorAll('button'))]
+      const scope = [...tv.querySelectorAll('button, a[href], [tabindex="0"]'), ...(takeMenu.hidden ? [] : takeMenu.querySelectorAll('button'))]
         .filter((x) => !x.disabled && x.getClientRects().length);
       if (!scope.length) return stop();
       // move focus ourselves on every Tab: the menu is mounted elsewhere in the DOM, so native order would leave
@@ -892,7 +968,7 @@ export function mountImageMode({ viewport, beside, compare, chat }) {
     viewport.layout();
     reconcileStill();
   });
-  store.on('takes', () => { renderTakes(); if (openId) paintTake(); });
+  store.on('takes', () => { renderTakes(); if (openId) { paintTake(); paintReel(); } });
   let first = true;
   store.on('doc', () => {
     if (!first) return;
@@ -907,7 +983,12 @@ export function mountImageMode({ viewport, beside, compare, chat }) {
   autosize(); renderRefs(); renderTakes();
   chat?.setTakesView?.(takesBlock);
   // a frame or reference in an image request opens as its take (Use this camera and the rest are in its ⋯)
-  chat?.setImageOpen?.((file) => { const t = store.takes.find((x) => x.file === file); if (!t) return false; openTake(t.id); return true; }); // after everything a tile reads is set up: the chat backfills its requests now
+  // (an image the agent attached to a reply is a copy: it matches its take by the name it was sent with)
+  chat?.setImageOpen?.((file, from, name) => {
+    const t = store.takes.find((x) => x.file && (x.file === file || x.file === name));
+    if (!t) return false;
+    openTake(t.id, from); return true;
+  });
 
   return { barSeg, setMode, onLayout, toggle: () => setMode(isImage() ? 'video' : 'image'), dock, openTake };
 }

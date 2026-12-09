@@ -1366,7 +1366,9 @@ try {
   ok(await page.isVisible('.take-view .tv-take') && Math.abs(card.x + card.w / 2 - vw[0] / 2) < 4 && Math.abs(card.y + card.h / 2 - vw[1] / 2) < 4, 'a finished take opens centered over the dimmed app');
   ok(await page.textContent('.tv-title') === `Take ${tk.id.slice(5)}` && await page.isVisible('.tv-line') && !(await page.textContent('.tv-meta')).includes(' of '), 'it is titled, with no count, and compares against its layout image');
   ok(await page.evaluate(() => getComputedStyle(document.querySelector('.tv-box')).cursor) !== 'ew-resize', 'the image keeps the normal cursor; only the line resizes');
+  ok(await page.locator(`.tv-reel-item.is-on[data-take="${tk.id}"]`).count() === 1, 'the lightbox reel marks the open take');
   await page.keyboard.press('Escape');
+  await page.waitForSelector('.take-view', { state: 'hidden', timeout: 2000 }).catch(() => {});
   ok(await page.isHidden('.take-view'), 'Esc closes it');
   // C captures too, during the reconcile glide itself, with the agent's latest camera
   await page.waitForTimeout(400);
@@ -1385,6 +1387,7 @@ try {
   await page.click(`.chat-msg--user .chat-img[href$="${cap1.file}"]`);
   ok(await page.isVisible('.take-view .tv-take') && await page.isHidden('.tv-line') && /^Capture/.test(await page.textContent('.tv-title')), 'a capture opens with no compare');
   await page.mouse.click(5, 5);
+  await page.waitForSelector('.take-view', { state: 'hidden', timeout: 2000 }).catch(() => {});
   ok(await page.isHidden('.take-view'), 'clicking the dimmed backdrop closes it');
   // leaving image mode while the agent's still camera waits for a glide keeps that camera
   await page.evaluate(() => window.canvas.viewport.glideTo({ position: [9, 3, 9], target: [0, 1, 0], fov: 50 }, 3000));

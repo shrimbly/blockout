@@ -407,7 +407,7 @@ export function mountPrompt(root, { viewport, corner, beside, compare }) {
   function fillPrompt(el, p, st = null) {
     el.title = [p.at ? time(p.at) : '', ctxLine(p.context)].filter(Boolean).join(' · ');
     const imgs = (p.images || []).map((im) => h('a.chat-img', { href: im.url, target: '_blank', rel: 'noopener', title: 'Open image',
-      onClick: (e) => { if (openImage?.(im.file)) e.preventDefault(); } }, h('img', { src: im.url, alt: '', loading: 'lazy' })));
+      onClick: (e) => { if (openImage?.(im.file, e.currentTarget.querySelector('img'))) e.preventDefault(); } }, h('img', { src: im.url, alt: '', loading: 'lazy' })));
     const models = (p.models || []).map((m) => modelChip(m.name || m.file));
     el.replaceChildren(
       ...(imgs.length ? [h('div.chat-imgs', {}, ...imgs)] : []),
@@ -458,7 +458,10 @@ export function mountPrompt(root, { viewport, corner, beside, compare }) {
           ...(compare && f.compare?.url ? [compareBtn(f, v)] : []),
           ...(beside ? [besideBtn(f, v)] : [])));
     }
-    return h('a.chat-img', { href: f.url, target: '_blank', rel: 'noopener', title: f.name }, h('img', { src: f.url, alt: f.name, loading: 'lazy' }));
+    return h('a.chat-img', { href: f.url, target: '_blank', rel: 'noopener', title: f.name,
+      // an image mode take sent with a reply opens in the take lightbox, not a new tab
+      onClick: (e) => { if (openImage?.(f.file, e.currentTarget.querySelector('img'), f.name)) e.preventDefault(); } },
+      h('img', { src: f.url, alt: f.name, loading: 'lazy' }));
   }
   const peekText = (m) => m.kind === 'ask' ? `Has a question: ${m.ask?.questions?.[0]?.q || m.text}` : m.text || (m.files?.length ? `Sent ${m.files.length === 1 ? `a ${m.files[0].type === 'video' ? 'video' : 'file'}` : `${m.files.length} files`}` : '');
   // Prompts and replies in the order they happened.
