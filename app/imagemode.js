@@ -251,7 +251,10 @@ export function mountImageMode({ viewport, beside, compare, chat }) {
     if (t.status !== 'done') return;
     if (inPrompt(t)) { dropRefs((r) => r.file === t.file); renderTakes(); return; }
     if (refs.length >= REF_MAX) { toast(`The image prompt holds ${REF_MAX} images. Remove one first.`, { ms: 2600 }); return; }
-    refs.push({ id: t.file, preview: `/images/${t.file}`, file: t.file, camera: t.camera, aspect: t.aspect, pending: false });
+    const ref = { id: t.file, preview: `/images/${t.file}`, file: t.file, camera: t.camera, aspect: t.aspect, capture: !!t.capture, pending: false };
+    // blockout captures go ahead of every other image (after any captures already in): the first image sets the
+    // layout and is what a take's Compare wipes against, so a photo added earlier never takes that place
+    if (ref.capture) refs.splice(refs.filter((r) => r.capture).length, 0, ref); else refs.push(ref);
     renderRefs(); renderTakes();
     if (show) chat?.showImage();
   }

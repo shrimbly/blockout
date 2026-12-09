@@ -1326,9 +1326,13 @@ try {
   ok((await fetch(`http://127.0.0.1:${PORT}/images/${cap1.file}`)).status === 200, 'the capture image is served');
   // nothing goes into the image prompt on its own: the capture's + puts it there
   ok(await page.locator('.imgc-ref').count() === 0, 'the image prompt starts with no images');
+  // a photo first, then the capture: the capture still goes first (it sets the layout and the Compare wipe)
+  await page.setInputFiles('.imgc input[type=file]', { name: 'face.png', mimeType: 'image/png', buffer: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64') });
+  await page.waitForFunction(() => document.querySelectorAll('.imgc-ref:not(.is-pending)').length === 1);
   await page.hover('.imgd-take');
   await page.click('.imgd-take .imgd-add');
-  ok(await page.locator('.imgc-ref').count() === 1 && await page.locator('.imgd-take.is-used').count() === 1, 'a capture\'s + adds it to the image prompt');
+  ok(await page.locator('.imgc-ref').count() === 2 && await page.locator('.imgd-take.is-used').count() === 1, 'a capture\'s + adds it to the image prompt');
+  ok((await page.getAttribute('.imgc-ref:first-child img', 'src')).endsWith(cap1.file), 'a capture added after a photo goes first in the image prompt');
   await page.fill('.imgc-input', 'a red coat at dusk');
   await page.click('.imgc-go');
   let tk;
