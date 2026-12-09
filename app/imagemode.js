@@ -165,7 +165,7 @@ export function mountImageMode({ viewport, beside, compare, chat }) {
   // the image prompt lives in the chat panel, in place of the chat input while the composer is on Image
   // (prompt.js: Chat | Image switch). The frame and the references sit on top, settings and Generate below.
   const composer = h('div.imgc', {},
-    h('div.imgc-refs-row', {}, refsEl, addRefBtn, h('span.imgc-frame-note', {}, 'Press Capture (C) to put the frame here as the layout. Add photos with +.'), refInput),
+    h('div.imgc-refs-row', {}, refsEl, addRefBtn, h('span.imgc-frame-note', {}, 'Capture (C) adds the frame as the layout'), refInput),
     input,
     h('div.imgc-foot', {}, modelBtn, countBtn, h('span.cc-spacer'), genBtn));
   chat?.setImageComposer(composer);

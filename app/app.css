@@ -900,3 +900,14 @@ body.is-morphing #timeline :is(.tl-track, .tl-lanes, .tl-shots, .tl-body) { poin
 .tv-nav--next { right: 24px; }
 .tv-nav:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
 @media (prefers-reduced-motion: reduce) { .tv-reel-item { transition: none; } }
+
+/* the inactive tab: a quiet tab of its own behind the label, ending where the input starts; it keeps clear of
+   the active tab's fillet on its inner side */
+.chat-kind.cc-seg > button::before { content: ""; position: absolute; top: 2px; bottom: 7px; left: 0; right: 0; z-index: -1; border-radius: 10px 10px 0 0; background: var(--cc-surface-sunk); transition: opacity 300ms var(--cc-ease); }
+.chat-kind.cc-seg > button:first-child::before { right: 12px; }
+.chat-kind.cc-seg > button:last-child::before { left: 12px; }
+.chat-kind.cc-seg > button.is-active::before { opacity: 0; }
+.chat-kind.cc-seg > button:not(.is-active):hover::before { background: rgba(20, 20, 18, .08); }
+/* the image prompt with no images yet: a small Photo button and a short hint beside it */
+.imgc-refs:empty + .imgc-add { width: auto; height: 28px; padding: 0 10px 0 8px; flex-direction: row; gap: 5px; border-radius: 8px; }
+.imgc-refs:empty ~ .imgc-frame-note { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
