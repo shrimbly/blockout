@@ -1302,6 +1302,25 @@ try {
   await page.click('.chat-kind button[data-value="image"]');
   const dockTop = (await rect('#imagedock')).y;
   ok(im.f.y + im.f.h < dockTop, 'the frame stays above the image dock');
+  // the video, scrubbed in image mode: the camera follows the shot camera, then stays there to move freely
+  ok(await page.isVisible('#imagedock .imgd-scrub-track'), 'image mode has a scrub bar under the camera row');
+  const sb = await rect('.imgd-scrub-track');
+  await page.mouse.move(sb.x + sb.w * 0.2, sb.y + sb.h / 2); await page.mouse.down();
+  await page.mouse.move(sb.x + sb.w * 0.6, sb.y + sb.h / 2, { steps: 4 });
+  const scrub = await page.evaluate(async () => {
+    const { sampleCamera } = await import('/core/curves.js');
+    const { shotList } = await import('/core/doc.js');
+    const st = window.canvas.store, all = shotList(st.doc), T = all.reduce((n, x) => n + x.timeline.duration, 0);
+    let at = 0; for (const x of all) { if (x.active) break; at += x.timeline.duration; }
+    const want = sampleCamera(st.doc.timeline, st.state.time), got = window.canvas.viewport.freePose();
+    return { g: (at + st.state.time) / T, d: Math.hypot(...want.position.map((v, i) => v - got.position[i])) };
+  });
+  ok(Math.abs(scrub.g - 0.6) < 0.05 && scrub.d < 0.01, `scrubbing moves the playhead and puts the camera on the shot camera (${JSON.stringify(scrub)})`);
+  await page.mouse.up();
+  await page.waitForTimeout(900);
+  const kept0 = await page.evaluate(() => window.canvas.store.doc.image?.camera?.position);
+  const free0 = await page.evaluate(() => window.canvas.viewport.freePose().position);
+  ok(kept0 && Math.hypot(...kept0.map((v, i) => v - free0[i])) < 0.01, 'letting go keeps that camera as the still, free to move');
   // the agent sets the still camera (even mid-glide): the live camera goes there and Generate uses it
   await page.evaluate(() => window.canvas.viewport.glideTo({ position: [9, 3, 9], target: [0, 1, 0], fov: 50 }, 400));
   await fetch(`http://127.0.0.1:${PORT}/api/op`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ops: { op: 'image', camera: { position: [4, 2, 6], target: [0, 1, 0], fov: 40 } } }) });

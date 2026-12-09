@@ -248,7 +248,8 @@ removes one. Never read the secrets file, echo a key or ask the user to type one
 ## Image mode
 
 The tab's Video | Image switch (key I, `canvas mode image|video`). In image mode the timeline folds into a dock
-under the frame: the still camera (lens, f/, roll, aspect, thirds, Match shot) and Capture; the chat
+under the frame: the still camera (lens, f/, roll, aspect, thirds, Match shot), Capture and a scrub bar (the shots end to end; dragging puts the camera on the shot camera at that
+moment, and letting go keeps it as the still); the chat
 input becomes the image prompt with Generate, and each request's takes show under it in the chat. The still camera is the free camera seen through a frame at the
 image's aspect; it is kept in `doc.image.camera`, apart from video's free view. Capture (key C) saves the frame
 as it is as a done take with `capture: true` and puts it first in the image prompt as the layout (pressing it again

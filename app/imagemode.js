@@ -1,6 +1,6 @@
 // Image mode: frame a still and generate images from it.
 // The timeline folds into one dock under the frame: the camera (lens, f-stop, roll, aspect, thirds grid, Match
-// shot), the takes, and the prompt with Generate. A take opens in the frame with a wipe against the blockout.
+// shot, Capture) and a scrub bar for the video; the prompt with Generate is in the chat, and the takes under it. A take opens in the frame with a wipe against the blockout.
 // The still is the free camera, seen through a frame at the image's aspect; image mode keeps its own pose
 // (doc.image.camera) apart from video's free view. Generate renders the frame, opens the takes and sends one
 // request to the agent, which runs the image model (blockout-render skill) and fills each take with
@@ -8,7 +8,7 @@
 
 import { h, button, segmented, number, affix, icon, toast } from './ui/kit.js';
 import { store } from './store.js';
-import { IMAGE_ASPECTS, IMAGE_MODELS, IMAGE_SIZES, imageOf, aspectOf, normStill } from '/core/doc.js';
+import { IMAGE_ASPECTS, IMAGE_MODELS, IMAGE_SIZES, imageOf, aspectOf, normStill, shotList } from '/core/doc.js';
 import { sampleCamera, lensToFov, fovToLens, FSTOP } from '/core/curves.js';
 import { RENDER_REQUEST } from './prompt.js';
 
@@ -69,6 +69,68 @@ export function mountImageMode({ viewport, beside, compare, chat }) {
   captureBtn.classList.add('imgd-capture');
   const camRow = h('div.imgd-row.imgd-cam', {}, dockSeg, h('span.cc-divider'), lensField, fstopField, rollField, h('span.cc-divider'), aspectBtn, gridBtn, matchBtn, h('span.cc-spacer'), captureBtn);
 
+  // ---------- scrub the video: the shots end to end, as the export plays them ----------
+  // Dragging moves the playhead and puts the camera where the shot camera is at that moment, as in the shot
+  // view. Let go and the camera is free again, from there.
+  const scrubFill = h('div.imgd-scrub-fill');
+  const scrubHead = h('div.imgd-scrub-head');
+  const scrubSegs = h('div.imgd-scrub-segs');
+  const scrubTime = h('span.imgd-scrub-time.cc-mono');
+  const scrubTrack = h('div.imgd-scrub-track', { tabindex: 0, role: 'slider', 'aria-label': 'Scrub the video', 'aria-valuemin': 0, title: 'Drag to scrub the video: the camera follows the shot camera. Let go to move it freely' }, scrubSegs, scrubFill, scrubHead);
+  const scrubRow = h('div.imgd-row.imgd-scrub', {}, scrubTrack, scrubTime);
+  const seq = () => { let at = 0; return shotList(store.doc || {}).map((x, i) => { const d = x.timeline.duration, o = { ...x, i, at, d }; at += d; return o; }); };
+  const seqTotal = (q) => q.reduce((n, x) => n + x.d, 0) || 1;
+  function paintScrub() {
+    if (!store.doc) return;
+    const q = seq(), T = seqTotal(q), cur = q.find((x) => x.active) || q[0];
+    const g = (cur ? cur.at : 0) + Math.min(store.state.time, cur?.d ?? 0);
+    const key = q.map((x) => `${x.id}:${x.d}`).join(',');
+    if (scrubSegs.dataset.key !== key) {
+      scrubSegs.dataset.key = key;
+      scrubSegs.replaceChildren(...q.map((x) => h('span.imgd-scrub-seg', { style: { width: `${(x.d / T) * 100}%` } }, q.length > 1 ? h('span', {}, x.name || `Shot ${x.i + 1}`) : null)));
+    }
+    const f = Math.max(0, Math.min(1, g / T));
+    scrubFill.style.width = scrubHead.style.left = `${f * 100}%`;
+    scrubTime.textContent = `${q.length > 1 ? `${cur?.name || `Shot ${(cur?.i ?? 0) + 1}`} · ` : ''}${store.state.time.toFixed(2)}s`;
+    scrubTrack.setAttribute('aria-valuemax', T.toFixed(2));
+    scrubTrack.setAttribute('aria-valuenow', g.toFixed(2));
+    scrubTrack.setAttribute('aria-valuetext', scrubTime.textContent);
+  }
+  // put the playhead at g seconds into the video: switch shot if needed, and the camera to that shot's camera
+  let scrubSwitch = null, scrubPending = null;
+  function scrubTo(g) {
+    const q = seq(); if (!q.length) return;
+    const T = seqTotal(q); g = Math.max(0, Math.min(T, g));
+    const x = q.find((y) => g < y.at + y.d) || q[q.length - 1];
+    const F = x.timeline.fps || 24, t = Math.round(Math.min(x.d, g - x.at) * F) / F;
+    const s = sampleCamera(x.timeline, t);
+    if (s) viewport.glideTo({ position: s.position, target: s.target, fov: s.fov, roll: s.roll || 0, fstop: s.fstop || null }, 0);
+    if (x.active) { store.set({ time: t, playing: false }); return; }
+    if (scrubSwitch) { scrubPending = g; return; } // crossing a cut: catch up once the switch lands
+    store.set({ playing: false, key: null });
+    scrubSwitch = store.op({ op: 'shot.use', id: x.id }, 'switch shot', { amend: true }).catch(() => null)
+      .then(() => store.set({ camDirty: false, time: t }))
+      .finally(() => { scrubSwitch = null; const p = scrubPending; scrubPending = null; if (p != null) scrubTo(p); });
+  }
+  const gAt = (e) => { const r = scrubTrack.getBoundingClientRect(); return ((e.clientX - r.left) / r.width) * seqTotal(seq()); };
+  scrubTrack.addEventListener('pointerdown', (e) => {
+    if (e.button) return;
+    e.preventDefault();
+    scrubTrack.setPointerCapture(e.pointerId); scrubTrack.classList.add('is-scrubbing');
+    scrubTo(gAt(e));
+  });
+  scrubTrack.addEventListener('pointermove', (e) => { if (scrubTrack.hasPointerCapture(e.pointerId)) scrubTo(gAt(e)); });
+  const scrubEnd = (e) => { if (!scrubTrack.hasPointerCapture(e.pointerId)) return; scrubTrack.releasePointerCapture(e.pointerId); scrubTrack.classList.remove('is-scrubbing'); keepStill(); };
+  scrubTrack.addEventListener('pointerup', scrubEnd);
+  scrubTrack.addEventListener('pointercancel', scrubEnd);
+  scrubTrack.addEventListener('keydown', (e) => {
+    const q = seq(), cur = q.find((x) => x.active); if (!cur) return;
+    const g = cur.at + store.state.time, F = cur.timeline.fps || 24, step = e.shiftKey ? 1 : 1 / F;
+    const to = { ArrowLeft: g - step, ArrowRight: g + step, Home: 0, End: seqTotal(q) }[e.key];
+    if (to == null) return;
+    e.preventDefault(); e.stopPropagation(); scrubTo(to); keepStill();
+  });
+
 
   // ---------- prompt ----------
   const refsEl = h('span.imgc-refs');
@@ -89,7 +151,7 @@ export function mountImageMode({ viewport, beside, compare, chat }) {
     h('div.imgc-foot', {}, modelBtn, countBtn, h('span.cc-spacer'), genBtn));
   chat?.setImageComposer(composer);
 
-  const dock = h('div.cc-panel.imgdock', { id: 'imagedock', hidden: true, role: 'region', 'aria-label': 'Image mode' }, camRow);
+  const dock = h('div.cc-panel.imgdock', { id: 'imagedock', hidden: true, role: 'region', 'aria-label': 'Image mode' }, camRow, scrubRow);
   document.body.append(dock);
 
   // ---------- menus (they open upward from the dock) ----------
@@ -151,6 +213,7 @@ export function mountImageMode({ viewport, beside, compare, chat }) {
     const i = shots.findIndex((x) => x.id === store.doc?.shot);
     matchLabel.textContent = `Match ${shots.length > 1 ? `shot ${i + 1}` : 'shot'} · ${store.state.time.toFixed(2)}s`;
     matchBtn.title = 'Put the camera where the shot camera is at the playhead';
+    paintScrub();
     viewport.frameEl.classList.toggle('has-thirds', isImage() && s.grid && !openId);
     placeCaption();
     refreshGenerate();
