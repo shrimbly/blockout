@@ -398,7 +398,9 @@ export function mountImageMode({ viewport, beside, compare, chat }) {
   // One tile, the same in both places: click opens it, + puts it in the image prompt (✓ while it is there).
   function tileOf(t, height) {
     const [a, b] = aspectOf(t.aspect);
-    const w = height > 60 ? Math.round(height * a / b) : Math.round(Math.max(30, Math.min(104, 48 * a / b)));
+    // in the chat a portrait take is as wide as a landscape one is tall, so it isn't a sliver
+    if (height > 60 && a < b) height = Math.round(126 * b / a);
+    const w = height > 60 ? (a < b ? 126 : Math.round(height * a / b)) : Math.round(Math.max(30, Math.min(104, 48 * a / b)));
     const done = t.status === 'done', used = done && inPrompt(t);
     const cls = `${t.id === openId ? '.is-open' : ''}${t.status === 'pending' ? '.is-pending' : ''}${t.status === 'failed' ? '.is-failed' : ''}${done && !t.seen ? '.is-new' : ''}${used ? '.is-used' : ''}`;
     const name = t.capture ? `Capture ${takeNo(t)}` : `Take ${takeNo(t)}`;
@@ -410,7 +412,7 @@ export function mountImageMode({ viewport, beside, compare, chat }) {
       t.status === 'failed' ? h('span.imgd-fail', { title: t.error || 'Failed' }, '!') : null,
       t.capture ? h('span.imgd-kind', { title: 'Capture' }, icon('aperture')) : null);
     const add = done ? h('button.imgd-add', { type: 'button', 'aria-pressed': used, title: used ? 'In the image prompt: click to remove' : 'Add to the image prompt', onClick: (e) => { e.stopPropagation(); togglePrompt(t); } },
-      icon(used ? 'check' : 'plus'), height > 60 ? h('span', {}, used ? 'In prompt' : 'Add to prompt') : null) : null;
+      icon(used ? 'check' : 'plus'), height > 60 ? h('span', {}, w >= 140 ? (used ? 'In prompt' : 'Add to prompt') : (used ? 'Added' : 'Add')) : null) : null;
     return h(`div.imgd-take${cls}`, { role: 'listitem', 'data-take': t.id, style: { width: `${w}px`, ...(height > 60 ? { height: `${height}px` } : {}) } }, open, add);
   }
   const findTile = (id) => id && [...document.querySelectorAll('.imgd-take')].find((x) => x.dataset.take === id);

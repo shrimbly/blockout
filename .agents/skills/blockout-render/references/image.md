@@ -20,7 +20,7 @@ its `REPLACE-…` placeholder stays wired to the model). Settings are the image 
 ## Rules for this flow
 
 - **Pressing Generate was the go.** Do not show a confirm card or a prompt review: the user wrote the
-  prompt and chose the model, size and count in the dock. Run it.
+  prompt and chose the model, size and count in the image prompt. Run it.
 - **Every take ends.** Each take id in the request gets `canvas take <id> --file <image>` or
   `canvas take <id> --fail "<why, in plain words>"`. The Stop hook holds the session while a take is still
   generating. Do not post a progress card; the takes under the request in the chat are the progress.
