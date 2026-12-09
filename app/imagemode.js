@@ -375,40 +375,59 @@ export function mountImageMode({ viewport, beside, compare, chat }) {
     el.animate([{ opacity: 0.85 }, { opacity: 0 }], { duration: 260, easing: 'cubic-bezier(.2,.7,.3,1)' }).finished.then(() => el.remove(), () => el.remove());
   }
 
-  // ---------- the takes strip ----------
+  // ---------- takes: captures in the dock strip, generated takes in the chat under their request ----------
+  // One tile, the same in both places: click opens it, + puts it in the image prompt (✓ while it is there).
+  function tileOf(t, height) {
+    const [a, b] = aspectOf(t.aspect);
+    const w = height > 60 ? Math.round(height * a / b) : Math.round(Math.max(30, Math.min(104, 48 * a / b)));
+    const done = t.status === 'done', used = done && inPrompt(t);
+    const cls = `${t.id === openId ? '.is-open' : ''}${t.status === 'pending' ? '.is-pending' : ''}${t.status === 'failed' ? '.is-failed' : ''}${done && !t.seen ? '.is-new' : ''}${used ? '.is-used' : ''}`;
+    const name = t.capture ? `Capture ${takeNo(t)}` : `Take ${takeNo(t)}`;
+    const open = h('button.imgd-open', { type: 'button', title: t.capture ? `${name}: open` : `${name}: ${t.prompt}`, onClick: () => openTake(t.id === openId ? null : t.id) },
+      done ? h('img', { src: `/images/${t.file}`, alt: name, loading: 'lazy', draggable: false })
+        : t.frame ? h('img.imgd-ghost', { src: `/images/${t.frame}`, alt: '', draggable: false }) : null,
+      t.status === 'pending' ? h('span.imgd-clock.cc-mono', { 'data-at': t.at }, clock(Date.now() - t.at)) : null,
+      t.status === 'pending' ? h('span.imgd-bar') : null,
+      t.status === 'failed' ? h('span.imgd-fail', { title: t.error || 'Failed' }, '!') : null,
+      t.capture ? h('span.imgd-kind', { title: 'Capture' }, icon('aperture')) : null);
+    const add = done ? h('button.imgd-add', { type: 'button', 'aria-pressed': used, title: used ? 'In the image prompt: click to remove' : 'Add to the image prompt', onClick: (e) => { e.stopPropagation(); togglePrompt(t); } }, icon(used ? 'check' : 'plus')) : null;
+    return h(`div.imgd-take${cls}`, { role: 'listitem', 'data-take': t.id, style: { width: `${w}px`, ...(height > 60 ? { height: `${height}px` } : {}) } }, open, add);
+  }
+  const findTile = (id) => id && [...document.querySelectorAll('.imgd-take')].find((x) => x.dataset.take === id);
+
+  // the chat's blocks of takes, one under each image request (live chat and past chats), repainted on every change
+  const blocks = new Set();
+  function paintBlock(el) {
+    const list = el._ids.map((id) => store.takes.find((t) => t.id === id)).filter(Boolean);
+    el.hidden = !list.length;
+    el.replaceChildren(...list.map((t) => tileOf(t, 112)));
+  }
+  function takesBlock(ids) {
+    const el = h('div.chat-msg.chat-takes', { role: 'list', 'aria-label': 'Generated images' });
+    el._ids = ids;
+    blocks.add(el);
+    paintBlock(el);
+    return el;
+  }
+
   let tickTimer = 0;
   function renderTakes() {
-    const list = store.takes;
+    const list = store.takes.filter((t) => t.capture);
     stripEmpty.hidden = !!list.length;
     const atEnd = strip.scrollLeft + strip.clientWidth >= strip.scrollWidth - 8;
-    // focus inside the strip survives the re-render: the same take's new button, else the first, else Capture
-    const had = strip.contains(document.activeElement) ? document.activeElement : null;
-    const hadTake = had?.closest('.imgd-take')?.dataset.take, hadAdd = !!had?.classList.contains('imgd-add');
-    strip.replaceChildren(...list.map((t) => {
-      const [a, b] = aspectOf(t.aspect);
-      const w = Math.round(Math.max(30, Math.min(104, 48 * a / b)));
-      const done = t.status === 'done', used = done && inPrompt(t);
-      const cls = `${t.id === openId ? '.is-open' : ''}${t.status === 'pending' ? '.is-pending' : ''}${t.status === 'failed' ? '.is-failed' : ''}${done && !t.seen ? '.is-new' : ''}${used ? '.is-used' : ''}`;
-      const name = t.capture ? `Capture ${takeNo(t)}` : `Take ${takeNo(t)}`;
-      const open = h('button.imgd-open', { type: 'button', title: t.capture ? `${name}: open` : `${name}: ${t.prompt}`, onClick: () => openTake(t.id === openId ? null : t.id) },
-        done ? h('img', { src: `/images/${t.file}`, alt: name, loading: 'lazy', draggable: false })
-          : t.frame ? h('img.imgd-ghost', { src: `/images/${t.frame}`, alt: '', draggable: false }) : null,
-        t.status === 'pending' ? h('span.imgd-clock.cc-mono', { 'data-at': t.at }, clock(Date.now() - t.at)) : null,
-        t.status === 'pending' ? h('span.imgd-bar') : null,
-        t.status === 'failed' ? h('span.imgd-fail', {}, '!') : null,
-        t.capture ? h('span.imgd-kind', { title: 'Capture' }, icon('aperture')) : null);
-      // + puts it in the image prompt (✓ while it is there): the only way a frame gets into the chat
-      const add = done ? h('button.imgd-add', { type: 'button', 'aria-pressed': used, title: used ? 'In the image prompt: click to remove' : 'Add to the image prompt', onClick: (e) => { e.stopPropagation(); togglePrompt(t); } }, icon(used ? 'check' : 'plus')) : null;
-      return h(`div.imgd-take${cls}`, { role: 'listitem', 'data-take': t.id, style: { width: `${w}px` } }, open, add);
-    }));
+    // focus on a tile survives the re-render: the same take's new button, else the first, else Capture
+    const had = document.activeElement?.closest?.('.imgd-take') ? document.activeElement : null;
+    const hadTake = had?.closest('.imgd-take')?.dataset.take, hadAdd = !!had?.classList.contains('imgd-add'), inStrip = strip.contains(had);
+    strip.replaceChildren(...list.map((t) => tileOf(t, 46)));
     if (atEnd) strip.scrollLeft = strip.scrollWidth;
+    for (const b of blocks) if (b.isConnected) paintBlock(b); else blocks.delete(b);
     if (had && !openId) {
-      const tile = [...strip.querySelectorAll('.imgd-take')].find((x) => x.dataset.take === hadTake);
-      (tile?.querySelector(hadAdd ? '.imgd-add' : '.imgd-open') || strip.querySelector('.imgd-open') || captureBtn).focus({ preventScroll: true });
+      const tile = findTile(hadTake);
+      (tile?.querySelector(hadAdd ? '.imgd-add' : '.imgd-open') || (inStrip ? strip.querySelector('.imgd-open') || captureBtn : null))?.focus({ preventScroll: true });
     }
     clearInterval(tickTimer);
-    if (list.some((t) => t.status === 'pending')) tickTimer = setInterval(() => {
-      for (const c of strip.querySelectorAll('.imgd-clock')) c.textContent = clock(Date.now() - +c.dataset.at);
+    if (store.takes.some((t) => t.status === 'pending')) tickTimer = setInterval(() => {
+      for (const c of document.querySelectorAll('.imgd-clock')) c.textContent = clock(Date.now() - +c.dataset.at);
       if (openId) paintCaption();
     }, 1000);
   }
@@ -471,7 +490,7 @@ export function mountImageMode({ viewport, beside, compare, chat }) {
     paintTake(); renderTakes(); refreshSettings();
     if (!openId && was) {
       // the strip re-renders, so the opener is a new button: focus its replacement, or the strip if it's gone
-      const tile = lastFocusTake && [...strip.querySelectorAll('.imgd-take')].find((x) => x.dataset.take === lastFocusTake);
+      const tile = findTile(lastFocusTake);
       const to = tile?.querySelector('.imgd-open') || (lastFocus?.isConnected ? lastFocus : strip.querySelector('.imgd-open') || captureBtn);
       to?.focus?.({ preventScroll: true });
       lastFocus = lastFocusTake = null;
@@ -790,6 +809,7 @@ export function mountImageMode({ viewport, beside, compare, chat }) {
   });
   const onLayout = () => { if (openId) placeTake(); placeCaption(); };
   autosize(); renderRefs(); renderTakes();
+  chat?.setTakesView?.(takesBlock); // after everything a tile reads is set up: the chat backfills its requests now
 
   return { barSeg, setMode, onLayout, toggle: () => setMode(isImage() ? 'video' : 'image'), dock, openTake };
 }

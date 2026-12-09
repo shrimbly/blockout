@@ -3,7 +3,7 @@
 In Blockout's image mode the user frames a still (the free camera, seen through a frame at the image's
 aspect) and presses **Capture** to save the frame to the dock. They put captures (or earlier takes, or
 uploads) into the image prompt in the chat, write a prompt and press **Generate**. The app opens one **take**
-per image asked for (they tick in the dock while they wait) and sends you one canvas prompt:
+per image asked for (they tick in the chat, right under the request, while they wait) and sends you one canvas prompt:
 
 ```
 [canvas prompt p…] Generate images with ComfyUI (blockout-render skill, image mode). <their prompt>
@@ -23,9 +23,9 @@ its `REPLACE-…` placeholder stays wired to the model). Settings are the image 
   prompt and chose the model, size and count in the dock. Run it.
 - **Every take ends.** Each take id in the request gets `canvas take <id> --file <image>` or
   `canvas take <id> --fail "<why, in plain words>"`. The Stop hook holds the session while a take is still
-  generating. Do not post a progress card; the takes in the dock are the progress.
+  generating. Do not post a progress card; the takes under the request in the chat are the progress.
 - One line in the chat at the end: `canvas say --reply <prompt id> "2 takes from Nano Banana Pro, 41 s."`
-  Do not attach the images to the chat; they are in the dock.
+  Do not attach the images to your reply; they already show under the request in the chat.
 - Ask nothing unless something is missing that you cannot work out (no ComfyUI connected: say what to set
   up, references/running.md, and fail the takes with that reason).
 

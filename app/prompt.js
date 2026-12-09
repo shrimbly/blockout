@@ -463,6 +463,16 @@ export function mountPrompt(root, { viewport, corner, beside, compare }) {
   // Prompts and replies in the order they happened.
   const merge = (ps = [], ms = []) => [...ps.map((p) => ({ at: p.at, p })), ...ms.map((m) => ({ at: m.at, m }))].sort((a, b) => a.at - b.at);
 
+  // An image request's takes show right under it in the chat (image mode draws the tiles and keeps them live).
+  let takesView = null;
+  function placeTakes(p, el) {
+    if (!takesView || !p.image?.takes?.length || items.has(`${p.id}:takes`)) return;
+    const block = takesView(p.image.takes);
+    items.set(`${p.id}:takes`, block);
+    el.after(block);
+  }
+  const withTakes = (el, p) => { const b = takesView && p.image?.takes?.length ? takesView(p.image.takes) : null; return b ? [el, b] : [el]; };
+
   function renderPrompt(p) {
     // the answers to a question card show in the card, not as a message of yours
     if (p.ask && asks.has(p.ask)) { if (!items.has(p.id)) { items.set(p.id, asks.get(p.ask).el); asks.get(p.ask).done(p); } return; }
@@ -475,6 +485,7 @@ export function mountPrompt(root, { viewport, corner, beside, compare }) {
     }
     el.dataset.status = p.status;
     fillPrompt(el, p, statusEl(p));
+    placeTakes(p, el);
     empty.remove();
     if (stick) scrollToEnd();
   }
@@ -582,7 +593,7 @@ export function mountPrompt(root, { viewport, corner, beside, compare }) {
     if (!chat) { past.replaceChildren(pastBar('Past chats', showList, 'All chats'), h('div.chat-past-note', {}, 'This chat could not be loaded.')); return; }
     const log = h('div.chat-past-log', { role: 'log' },
       h('div.chat-past-date', {}, when(chat.startedAt)),
-      ...merge(chat.prompts, chat.messages.filter((m, i, all) => m.kind !== 'progress' || !all.slice(i + 1).some((n) => n.progress?.id === m.progress?.id))).filter((x) => !(x.p?.ask && chat.messages.some((m) => m.ask?.id === x.p.ask))).map((x) => x.p ? fillPrompt(h('div.chat-msg.chat-msg--user'), x.p) : agentEl(x.m, chat.prompts.find((p) => p.ask && p.ask === x.m.ask?.id))));
+      ...merge(chat.prompts, chat.messages.filter((m, i, all) => m.kind !== 'progress' || !all.slice(i + 1).some((n) => n.progress?.id === m.progress?.id))).filter((x) => !(x.p?.ask && chat.messages.some((m) => m.ask?.id === x.p.ask))).map((x) => x.p ? withTakes(fillPrompt(h('div.chat-msg.chat-msg--user'), x.p), x.p) : [agentEl(x.m, chat.prompts.find((p) => p.ask && p.ask === x.m.ask?.id))]).flat());
     past.replaceChildren(pastBar(chat.title, showList, 'All chats'), log);
     past.scrollTop = 0;
   }
@@ -643,5 +654,7 @@ export function mountPrompt(root, { viewport, corner, beside, compare }) {
     /** image mode's prompt: shown in place of the chat input while the composer is on Image */
     setImageComposer: (el) => { imageSlot.replaceChildren(el); if (store.state.mode === 'image') setKind('image'); },
     showImage: () => { if (!open) setOpen(true); setKind('image', { focus: true }); },
+    /** image mode draws each image request's takes: (ids) => element; requests already in the chat get theirs now */
+    setTakesView: (fn) => { takesView = fn; for (const p of prompts.values()) { const el = items.get(p.id); if (el?.isConnected) placeTakes(p, el); } },
     get kind() { return kind; } };
 }

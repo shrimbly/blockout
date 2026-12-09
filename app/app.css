@@ -844,3 +844,14 @@ body.is-morphing #timeline :is(.tl-track, .tl-lanes, .tl-shots, .tl-body) { poin
 .imgd-take.is-used .imgd-add { background: var(--cc-accent); color: #fff; }
 .imgd-kind { position: absolute; left: 3px; bottom: 3px; width: 14px; height: 14px; display: grid; place-items: center; border-radius: 50%; background: rgba(20, 20, 18, .55); color: #fff; pointer-events: none; }
 .imgd-kind svg { width: 9px; height: 9px; }
+
+/* an image request's takes, under it in the chat: the dock's tiles, larger, wrapping */
+.chat-takes { flex-direction: row; flex-wrap: wrap; align-items: flex-start; gap: 6px; align-self: stretch; }
+.chat-takes .imgd-take { max-width: 100%; border-radius: 8px; }
+.chat-takes .imgd-take img { object-fit: cover; }
+.chat-takes .imgd-add { width: 24px; height: 24px; right: 6px; bottom: 6px; }
+.chat-takes .imgd-add svg { width: 12px; height: 12px; }
+.chat-takes .imgd-kind { left: 6px; bottom: 6px; }
+.chat-takes .imgd-clock { bottom: 12px; font-size: 11px; }
+.chat-takes .imgd-bar { left: 8px; right: 8px; bottom: 6px; }
+.chat-takes .imgd-take.is-new::after { top: 6px; right: 6px; width: 8px; height: 8px; }

@@ -1329,8 +1329,8 @@ try {
   // a photo first, then the capture: the capture still goes first (it sets the layout and the Compare wipe)
   await page.setInputFiles('.imgc input[type=file]', { name: 'face.png', mimeType: 'image/png', buffer: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64') });
   await page.waitForFunction(() => document.querySelectorAll('.imgc-ref:not(.is-pending)').length === 1);
-  await page.hover('.imgd-take');
-  await page.click('.imgd-take .imgd-add');
+  await page.hover('.imgd-strip .imgd-take');
+  await page.click('.imgd-strip .imgd-take .imgd-add');
   ok(await page.locator('.imgc-ref').count() === 2 && await page.locator('.imgd-take.is-used').count() === 1, 'a capture\'s + adds it to the image prompt');
   ok((await page.getAttribute('.imgc-ref:first-child img', 'src')).endsWith(cap1.file), 'a capture added after a photo goes first in the image prompt');
   await page.fill('.imgc-input', 'a red coat at dusk');
@@ -1338,9 +1338,12 @@ try {
   let tk;
   for (let i = 0; i < 50 && !tk?.request; i++) { tk = (await getTakes()).find((t) => !t.capture); if (!tk?.request) await page.waitForTimeout(100); }
   ok(tk && tk.request && tk.frame === cap1.file && tk.aspect === '4:5' && Math.abs(tk.camera.position[0] - 5) < 0.05, `Generate sends the capture as the layout image (${JSON.stringify(tk && [tk.frame, tk.aspect])})`);
+  await page.waitForSelector(`.chat-takes .imgd-take[data-take="${tk.id}"].is-pending`, { timeout: 5000 });
+  ok(await page.locator(`.imgd-strip .imgd-take[data-take="${tk.id}"]`).count() === 0 && await page.evaluate(() => document.querySelector('.chat-takes').previousElementSibling?.matches('.chat-msg--user')),
+    'a generated take shows in the chat right under its request, not in the dock');
   await fetch(`http://127.0.0.1:${PORT}/api/take/file?id=${tk.id}&name=out.png`, { method: 'POST', body: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64') });
-  await page.waitForSelector('.imgd-take.is-new img', { timeout: 5000 });
-  await page.click('.imgd-take.is-new .imgd-open');
+  await page.waitForSelector('.chat-takes .imgd-take.is-new img', { timeout: 5000 });
+  await page.click('.chat-takes .imgd-take.is-new .imgd-open');
   const card = await rect('.tv-card'), vw = await page.evaluate(() => [innerWidth, innerHeight]);
   ok(await page.isVisible('.take-view .tv-take') && Math.abs(card.x + card.w / 2 - vw[0] / 2) < 4 && Math.abs(card.y + card.h / 2 - vw[1] / 2) < 4, 'a finished take opens centered over the dimmed app');
   ok(await page.textContent('.tv-title') === `Take ${tk.id.slice(5)}` && await page.isVisible('.tv-line') && !(await page.textContent('.tv-meta')).includes(' of '), 'it is titled, with no count, and compares against its layout image');
@@ -1359,7 +1362,7 @@ try {
   for (let i = 0; i < 50 && caps.length < 2; i++) { caps = (await getTakes()).filter((t) => t.capture); if (caps.length < 2) await page.waitForTimeout(100); }
   ok(caps.length === 2 && Math.abs(caps[1].camera.position[0] - 6) < 0.05 && Math.abs(caps[1].camera.position[2] - 3) < 0.05, `C captures, with the agent's latest camera (${caps[1]?.camera.position.join(',')})`);
   await page.waitForTimeout(300);
-  await page.click('.imgd-take:last-child .imgd-open');
+  await page.click('.imgd-strip .imgd-take:last-child .imgd-open');
   ok(await page.isVisible('.take-view .tv-take') && await page.isHidden('.tv-line') && /^Capture/.test(await page.textContent('.tv-title')), 'a capture opens with no compare');
   await page.mouse.click(5, 5);
   ok(await page.isHidden('.take-view'), 'clicking the dimmed backdrop closes it');
