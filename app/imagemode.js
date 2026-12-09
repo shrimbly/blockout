@@ -72,30 +72,49 @@ export function mountImageMode({ viewport, beside, compare, chat }) {
   // ---------- scrub the video: the shots end to end, as the export plays them ----------
   // Dragging moves the playhead and puts the camera where the shot camera is at that moment, as in the shot
   // view. Let go and the camera is free again, from there.
-  const scrubFill = h('div.imgd-scrub-fill');
-  const scrubHead = h('div.imgd-scrub-head');
+  // the timeline's language, small: a ruler in seconds, the shots as quiet bars with their keys as ticks (the
+  // active one tinted), and the accent playhead with its flag. Hover shows where a click would land.
+  const scrubRuler = h('div.imgd-scrub-ruler');
   const scrubSegs = h('div.imgd-scrub-segs');
+  const scrubHover = h('div.imgd-scrub-hover', { hidden: true });
   const scrubTime = h('span.imgd-scrub-time.cc-mono');
-  const scrubTrack = h('div.imgd-scrub-track', { tabindex: 0, role: 'slider', 'aria-label': 'Scrub the video', 'aria-valuemin': 0, title: 'Drag to scrub the video: the camera follows the shot camera. Let go to move it freely' }, scrubSegs, scrubFill, scrubHead);
-  const scrubRow = h('div.imgd-row.imgd-scrub', {}, scrubTrack, scrubTime);
+  const scrubHead = h('div.imgd-scrub-head', {}, scrubTime);
+  const scrubTrack = h('div.imgd-scrub-track', { tabindex: 0, role: 'slider', 'aria-label': 'Scrub the video', 'aria-valuemin': 0, title: 'Drag to scrub the video: the camera follows the shot camera. Let go to move it freely' }, scrubRuler, scrubSegs, scrubHover, scrubHead);
+  const scrubRow = h('div.imgd-row.imgd-scrub', {}, scrubTrack);
   const seq = () => { let at = 0; return shotList(store.doc || {}).map((x, i) => { const d = x.timeline.duration, o = { ...x, i, at, d }; at += d; return o; }); };
   const seqTotal = (q) => q.reduce((n, x) => n + x.d, 0) || 1;
+  const pct = (v) => `${(v * 100).toFixed(3)}%`;
   function paintScrub() {
     if (!store.doc) return;
     const q = seq(), T = seqTotal(q), cur = q.find((x) => x.active) || q[0];
     const g = (cur ? cur.at : 0) + Math.min(store.state.time, cur?.d ?? 0);
-    const key = q.map((x) => `${x.id}:${x.d}`).join(',');
-    if (scrubSegs.dataset.key !== key) {
-      scrubSegs.dataset.key = key;
-      scrubSegs.replaceChildren(...q.map((x) => h('span.imgd-scrub-seg', { style: { width: `${(x.d / T) * 100}%` } }, q.length > 1 ? h('span', {}, x.name || `Shot ${x.i + 1}`) : null)));
+    const W = scrubTrack.clientWidth || 600;
+    const key = `${W}|${cur?.id}|` + q.map((x) => `${x.id}:${x.d}:${x.name}:${x.timeline.keys.map((k) => k.t).join('/')}`).join(',');
+    if (scrubTrack.dataset.key !== key) {
+      scrubTrack.dataset.key = key;
+      // second labels about 56 px apart at least
+      const step = [0.5, 1, 2, 5, 10, 15, 30, 60].find((st) => (st / T) * W >= 56) || 60;
+      const ticks = [];
+      for (let t = 0; t <= T - (28 / W) * T; t += step) ticks.push(h('span.imgd-scrub-tick', { style: { left: pct(t / T) } }, h('span', {}, `${+t.toFixed(1)}s`)));
+      scrubRuler.replaceChildren(...ticks);
+      scrubSegs.replaceChildren(...q.map((x) => h(`span.imgd-scrub-seg${x.active ? '.is-active' : ''}`, { style: { left: pct(x.at / T), width: x.i < q.length - 1 ? `calc(${pct(x.d / T)} - 2px)` : pct(x.d / T) } },
+        ...x.timeline.keys.map((k) => h('i', { style: { left: pct(k.t / (x.d || 1)) } })),
+        q.length > 1 ? h('span.imgd-scrub-name', {}, x.name || `Shot ${x.i + 1}`) : null)));
     }
-    const f = Math.max(0, Math.min(1, g / T));
-    scrubFill.style.width = scrubHead.style.left = `${f * 100}%`;
-    scrubTime.textContent = `${q.length > 1 ? `${cur?.name || `Shot ${(cur?.i ?? 0) + 1}`} · ` : ''}${store.state.time.toFixed(2)}s`;
+    scrubHead.style.left = pct(Math.max(0, Math.min(1, g / T)));
+    scrubTime.textContent = `${store.state.time.toFixed(2)}s`;
+    const label = `${q.length > 1 ? `${cur?.name || `Shot ${(cur?.i ?? 0) + 1}`} · ` : ''}${store.state.time.toFixed(2)}s`;
     scrubTrack.setAttribute('aria-valuemax', T.toFixed(2));
     scrubTrack.setAttribute('aria-valuenow', g.toFixed(2));
-    scrubTrack.setAttribute('aria-valuetext', scrubTime.textContent);
+    scrubTrack.setAttribute('aria-valuetext', label);
   }
+  new ResizeObserver(() => paintScrub()).observe(scrubTrack);
+  scrubTrack.addEventListener('pointermove', (e) => {
+    if (scrubTrack.hasPointerCapture(e.pointerId)) { scrubHover.hidden = true; return; }
+    const r = scrubTrack.getBoundingClientRect();
+    scrubHover.hidden = false; scrubHover.style.left = `${Math.max(0, Math.min(r.width, e.clientX - r.left))}px`;
+  });
+  scrubTrack.addEventListener('pointerleave', () => { scrubHover.hidden = true; });
   // put the playhead at g seconds into the video: switch shot if needed, and the camera to that shot's camera
   let scrubSwitch = null, scrubPending = null;
   function scrubTo(g) {
@@ -116,7 +135,7 @@ export function mountImageMode({ viewport, beside, compare, chat }) {
   scrubTrack.addEventListener('pointerdown', (e) => {
     if (e.button) return;
     e.preventDefault();
-    scrubTrack.setPointerCapture(e.pointerId); scrubTrack.classList.add('is-scrubbing');
+    scrubTrack.setPointerCapture(e.pointerId); scrubTrack.classList.add('is-scrubbing'); scrubHover.hidden = true;
     scrubTo(gAt(e));
   });
   scrubTrack.addEventListener('pointermove', (e) => { if (scrubTrack.hasPointerCapture(e.pointerId)) scrubTo(gAt(e)); });
