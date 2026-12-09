@@ -360,6 +360,7 @@ export function mountImageMode({ viewport, beside, compare, chat }) {
     input.style.height = 'auto';
     // hidden (chat on Chat, or not in image mode) it has no height to measure: leave it at its natural size
     if (input.scrollHeight) input.style.height = `${Math.min(160, input.scrollHeight)}px`;
+    input.classList.toggle('is-capped', input.scrollHeight > 160);
     try { localStorage.setItem(PROMPT_KEY, input.value); } catch {}
     refreshGenerate();
   }
