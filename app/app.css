@@ -702,7 +702,9 @@ body.chat-open .imgdock { right: calc(var(--chat-right, 352px) + 12px); }
 .chat-kind-tab::before, .chat-kind-tab::after { opacity: 0; }
 @media (prefers-reduced-motion: reduce) { .chat-kind-tab, .chat-kind-tab::before, .chat-kind-tab::after { transition: none; } }
 .chat-kind svg { width: 12px; height: 12px; }
-.chat-kind-row:not([hidden]) ~ .chat-input-row, .chat-kind-row:not([hidden]) ~ .chat-image-slot > .imgc { border-top-left-radius: 0; border-top-right-radius: 0; }
+/* square under the active tab; the inactive side keeps its round corner, with the strip's grey filled in around it */
+.chat-composer[data-kind="chat"] > .chat-kind-row:not([hidden]) ~ .chat-input-row { border-top-left-radius: 0; }
+.chat-composer[data-kind="image"] > .chat-kind-row:not([hidden]) ~ .chat-image-slot > .imgc { border-top-right-radius: 0; }
 .chat-kind-row:not([hidden]) ~ .chat-input-row, .chat-kind-row:not([hidden]) ~ .chat-image-slot > .imgc { position: relative; z-index: 1; }
 /* sized like the image prompt: the text starts at the top, attach and send stay at the bottom */
 .chat-kind-row:not([hidden]) ~ .chat-input-row > .chat-input-col { align-self: stretch; }
@@ -903,8 +905,12 @@ body.is-morphing #timeline :is(.tl-track, .tl-lanes, .tl-shots, .tl-body) { poin
 
 /* the inactive tab: one quiet strip across the row, behind the active tab, ending where the input starts. The
    active tab (and its fillets) sit on top of it, so the inactive one reads as tucked behind */
-.chat-kind-row::before { content: ""; position: absolute; left: 0; right: 0; top: 2px; bottom: 1px; border-radius: 10px 10px 0 0; background: var(--cc-surface-sunk); pointer-events: none; }
-.chat-kind-row:has(.chat-kind > button:not(.is-active):hover)::before { background: rgba(20, 20, 18, .07); }
+.chat-kind-row { --strip: var(--cc-surface-sunk); }
+.chat-kind-row:has(.chat-kind > button:not(.is-active):hover) { --strip: rgba(20, 20, 18, .07); }
+.chat-kind-row::before { content: ""; position: absolute; left: 0; right: 0; top: 2px; bottom: 1px; border-radius: 10px 10px 0 0; background: var(--strip); pointer-events: none; }
+.chat-kind-row::after { content: ""; position: absolute; top: calc(100% - 1px); width: 12px; height: 12px; pointer-events: none; }
+.chat-composer[data-kind="image"] > .chat-kind-row::after { left: 0; background: radial-gradient(circle at 100% 100%, transparent 11.5px, var(--strip) 12px); }
+.chat-composer[data-kind="chat"] > .chat-kind-row::after { right: 0; background: radial-gradient(circle at 0 100%, transparent 11.5px, var(--strip) 12px); }
 /* the image prompt with no images yet: a small Photo button and a short hint beside it */
 .imgc-refs:empty + .imgc-add { width: auto; height: 28px; padding: 0 10px 0 8px; flex-direction: row; gap: 5px; border-radius: 8px; }
 .imgc-refs:empty ~ .imgc-frame-note { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
