@@ -1383,7 +1383,13 @@ try {
   ok(caps.length === 2 && Math.abs(caps[1].camera.position[0] - 6) < 0.05 && Math.abs(caps[1].camera.position[2] - 3) < 0.05, `C captures, with the agent's latest camera (${caps[1]?.camera.position.join(',')})`);
   await page.waitForSelector(`.imgc-ref[data-file="${caps[1].file}"]`, { timeout: 3000 });
   ok(await page.locator('.imgc-ref').count() === 2 && (await page.getAttribute('.imgc-ref:first-child', 'data-file')) === caps[1].file, 'C again swaps the new frame in for the old one');
-  // the images shown on an image request open in the lightbox, as their own set
+  // the images shown on an image request sit as a small fan behind the prompt, spreading on hover
+  const fanW = async () => page.$eval('.chat-msg--user .chat-fan .chat-img', (a) => a.getBoundingClientRect().width);
+  const restW = await fanW();
+  await page.hover('.chat-msg--user .chat-fan');
+  await page.waitForTimeout(400);
+  ok(restW < 50 && await fanW() > 60, `a request's images are a small fan that spreads on hover (${Math.round(restW)} → ${Math.round(await fanW())} px)`);
+  // they open in the lightbox, as their own set
   await page.click(`.chat-msg--user .chat-img[href$="${cap1.file}"]`);
   ok(await page.isVisible('.take-view .tv-take') && await page.isHidden('.tv-line') && await page.textContent('.tv-title') === 'Layout', 'a request\'s layout capture opens in the lightbox, with no compare');
   ok(await page.locator('.tv-reel-item').count() === 2 && await page.isVisible('.tv-reel-wrap'), 'its reel holds the request\'s input images');

@@ -406,11 +406,14 @@ export function mountPrompt(root, { viewport, corner, beside, compare }) {
   // One of your messages: its images, its text and (in the open chat) its status.
   function fillPrompt(el, p, st = null) {
     el.title = [p.at ? time(p.at) : '', ctxLine(p.context)].filter(Boolean).join(' · ');
-    const imgs = (p.images || []).map((im) => h('a.chat-img', { href: im.url, target: '_blank', rel: 'noopener', title: 'Open image',
+    const n = (p.images || []).length, step = n > 1 ? Math.min(70, Math.round(280 / (n - 1))) : 0;
+    const imgs = (p.images || []).map((im, i) => h('a.chat-img', { href: im.url, target: '_blank', rel: 'noopener', title: 'Open image',
+      style: `--i:${i};--back:${n - 1 - i};--tilt:${n > 1 ? ((i - (n - 1) / 2) * (16 / Math.max(2, Math.min(n, 4) - 1))).toFixed(1) : 0}deg;--z:${n - i}`,
       onClick: (e) => { if (openImage?.(im.file, e.currentTarget.querySelector('img'), im.name, p.images)) e.preventDefault(); } }, h('img', { src: im.url, alt: '', loading: 'lazy' })));
     const models = (p.models || []).map((m) => modelChip(m.name || m.file));
     el.replaceChildren(
-      ...(imgs.length ? [h('div.chat-imgs', {}, ...imgs)] : []),
+      // a little fan of cards tucked behind the prompt; hover or focus spreads it into a row
+      ...(imgs.length ? [h('div.chat-imgs.chat-fan', { style: `--n:${n};--step:${step}px` }, ...imgs)] : []),
       ...(models.length ? [h('div.chat-models', {}, ...models)] : []),
       // an image mode Generate shows just the user's prompt, with what it asked for underneath
       ...(p.image?.prompt ? [h('div.chat-bubble', {}, p.image.prompt)] : p.text ? [h('div.chat-bubble', {}, p.text)] : []),
