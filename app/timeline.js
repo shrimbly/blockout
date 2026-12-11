@@ -1124,7 +1124,7 @@ function mountCurveEditor(root, { updateKey, keys, onToggle, anchor, keepOpen })
   const cv = h('canvas.curve-canvas', { width: W * 2, height: H * 2, style: { width: `${W}px`, height: `${H}px` } });
   const ctx = cv.getContext('2d');
   let mode = 'segment';
-  const tabs = segmented({ options: [{ value: 'segment', label: 'Camera', title: 'How the camera moves from this key to the next' }, { value: 'speed', label: 'Playback', title: 'Playback speed of the whole shot: slow motion and fast forward for the camera and everything in it' }], value: mode, onChange: (v) => { mode = v; onToggle?.(api.open, mode); refresh(); } });
+  const tabs = segmented({ options: [{ value: 'segment', label: 'Camera', title: 'How the camera moves from this key to the next' }, { value: 'speed', label: 'Playback', title: 'Playback speed of the whole shot: slow motion and fast forward for the camera and everything in it' }], value: mode, onChange: (v) => { mode = v; onToggle?.(api.open, mode); place(); refresh(); } });
   const title = h('span.cc-label.cc-mono');
   const nameEl = h('span.curve-name');
   const presets = h('div.curve-presets');
@@ -1618,14 +1618,15 @@ function mountCurveEditor(root, { updateKey, keys, onToggle, anchor, keepOpen })
     if (m) { mode = m; tabs.value = m; }
     api.open = on; pop.hidden = !on; onToggle?.(on, mode);
     if (!on) { preview = null; asking = false; }
-    if (on) place();
+    if (on && mode === 'speed') pop.style.left = ''; // opened as Playback: its own spot, as before
+    else if (on) place();
     refresh();
   }
   /** Line the popover up with its anchor: over the key card, flush with its left edge; otherwise a little left of
    *  the ease button. With animate, it glides there (the key card moved to another key). */
   function place(animate = false, glide = null) {
     if (!api.open || !anchor) return;
-    if (mode === 'speed') { pop.style.left = ''; return; } // Playback: its own spot, not over a key
+    if (mode === 'speed') return; // Playback is not tied to a key: it stays put
     const a = anchor();
     const r = a && a.getClientRects().length ? a.getBoundingClientRect() : null;
     if (!r) return;
