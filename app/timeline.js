@@ -165,17 +165,34 @@ export function mountTimeline(root, { viewport, exporter }) {
   // the object chip at the top left (main.js).
   const keyCard = h('div.cc-panel.tl-keycard', { hidden: true }, keyGroup);
   document.body.append(keyCard);
+  // the curve editor follows the key card (set once it is mounted, below)
+  let onKeyCardMove = null;
+  let cardKey = null, glideTimer = 0;
+  /** Slide these elements to their next position instead of jumping (a short ease-out), then drop the transition. */
+  function glide(...els) {
+    for (const el of els) el.classList.add('is-glide');
+    clearTimeout(glideTimer);
+    glideTimer = setTimeout(() => { for (const el of document.querySelectorAll('.is-glide')) el.classList.remove('is-glide'); }, 220);
+  }
   /** Put the key card above the selected key, and lift the popovers over it. */
   function placeKeyCard() {
     const k = store.state.key && store.keyById(store.state.key);
     const show = !!k && !!L;
+    const wasShown = !keyCard.hidden;
     keyCard.hidden = !show;
     document.body.classList.toggle('has-keycard', show);
-    if (!show) return;
+    if (!show) { cardKey = null; return; }
     const x = track.getBoundingClientRect().left + (keyXs(liveKeys()).get(k.id) ?? xOf(k.t));
     const w = keyCard.offsetWidth;
     const left = Math.max(12, Math.min(innerWidth - w - 12, x - w / 2));
+    // another key picked while the card is up: the card (and the curve editor over it) glide to it;
+    // dragging the same key keeps them glued to it
+    const moved = keyCard.style.left !== `${left}px`;
+    const switched = wasShown && cardKey !== null && cardKey !== k.id;
+    cardKey = k.id;
+    if (switched && moved) glide(keyCard);
     keyCard.style.left = `${left}px`;
+    if (moved) onKeyCardMove?.(switched);
     const kh = `${keyCard.offsetHeight}px`;
     if (document.body.style.getPropertyValue('--keycard-h') !== kh) document.body.style.setProperty('--keycard-h', kh);
   }
@@ -1067,6 +1084,7 @@ export function mountTimeline(root, { viewport, exporter }) {
   const curve = mountCurveEditor(root, { updateKey, keys, onToggle: (open, mode) => { easeBtn.classList.toggle('is-open', open && mode === 'segment'); }, anchor: () => (keyCard.hidden ? easeBtn : keyCard),
     // clicks here keep it open: its own buttons, and the track, so you can pick another segment (to paste into) with it open
     keepOpen: (el) => easeBtn.contains(el) || keyCard.contains(el) || track.contains(el) });
+  onKeyCardMove = (animate) => curve.place(animate, glide);
   // Loop and Play all: a small menu that opens while the pointer is over Play (and stays while it is over the menu)
   const loopSw = onOff({ value: store.state.loop, title: 'Loop playback', onChange: (v) => store.set({ loop: v }) });
   const playAllSw = onOff({ value: !!store.state.playAll, title: 'Play all: playback runs on through the cuts into the next shot', onChange: (v) => store.set({ playAll: v }) });
@@ -1248,7 +1266,7 @@ function mountCurveEditor(root, { updateKey, keys, onToggle, anchor, keepOpen })
   let hover = -1;     // index of the pair under the pointer, or -2 over the curve (click adds a point)
   let preview = null; // preset name under the pointer, drawn as a ghost
   let lo = 0, hi = 1; // visible progress range; grows past [0, 1] only when the curve does
-  const api = { open: false, toggle, refresh };
+  const api = { open: false, toggle, refresh, place };
 
   const toX = (x) => L + x * (R - L);
   const toY = (y) => CB - ((y - lo) / (hi - lo)) * (CB - T);
@@ -1599,14 +1617,21 @@ function mountCurveEditor(root, { updateKey, keys, onToggle, anchor, keepOpen })
     if (m) { mode = m; tabs.value = m; }
     api.open = on; pop.hidden = !on; onToggle?.(on, mode);
     if (!on) { preview = null; asking = false; }
-    if (on && anchor) {
-      const a = mode === 'speed' ? null : anchor();
-      const r = a && a.getClientRects().length ? a.getBoundingClientRect() : null;
-      // over the key card: flush with its left edge; otherwise a little left of the ease button
-      const x = a?.classList.contains('tl-keycard') ? r?.left : r && r.left - 40;
-      pop.style.left = r ? `${Math.max(12, Math.min(innerWidth - 304, x))}px` : '';
-    }
+    if (on) place();
     refresh();
+  }
+  /** Line the popover up with its anchor: over the key card, flush with its left edge; otherwise a little left of
+   *  the ease button. With animate, it glides there (the key card moved to another key). */
+  function place(animate = false, glide = null) {
+    if (!api.open || !anchor || mode === 'speed') return;
+    const a = anchor();
+    const r = a && a.getClientRects().length ? a.getBoundingClientRect() : null;
+    if (!r) return;
+    const x = a.classList.contains('tl-keycard') ? parseFloat(a.style.left) || r.left : r.left - 40;
+    const left = `${Math.max(12, Math.min(innerWidth - 304, x))}px`;
+    if (pop.style.left === left) return;
+    if (animate) glide?.(pop);
+    pop.style.left = left;
   }
   // a click anywhere else closes it; Esc too. While it is open, Cmd/Ctrl+C and V copy and paste its settings
   addEventListener('pointerdown', (e) => {
