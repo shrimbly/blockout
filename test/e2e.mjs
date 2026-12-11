@@ -1172,8 +1172,8 @@ try {
     await page.waitForTimeout(100);
     ok(await page.locator('.curve-pop').isVisible(), 'picking another segment keeps the editor open');
     await page.waitForTimeout(250);
-    const lefts = await page.evaluate(() => [document.querySelector('.tl-keycard').getBoundingClientRect().left, document.querySelector('.curve-pop').getBoundingClientRect().left]);
-    ok(Math.abs(lefts[0] - lefts[1]) < 1 || lefts[1] === 12, 'the curve editor moves with the key card to the picked key');
+    const [want, got] = await page.evaluate(() => [Math.max(12, Math.min(innerWidth - 304, document.querySelector('.tl-keycard').getBoundingClientRect().left)), document.querySelector('.curve-pop').getBoundingClientRect().left]);
+    ok(Math.abs(want - got) < 1, `the curve editor moves with the key card to the picked key (${got} vs ${want})`);
     await page.locator('.curve-pop__head button[title^="Paste"]').click();
     await page.waitForFunction((id) => { const k = window.canvas.store.doc.timeline.keys.find((x) => x.id === id); return k.ease === 'snap' && k.shudder?.jerks === 5 && k.shudder.shape === 'wobble'; }, k1);
     ok(true, 'paste copies the curve and the shudder onto another segment');

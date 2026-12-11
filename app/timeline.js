@@ -191,6 +191,7 @@ export function mountTimeline(root, { viewport, exporter }) {
     const switched = wasShown && cardKey !== null && cardKey !== k.id;
     cardKey = k.id;
     if (switched && moved) glide(keyCard);
+    else if (moved) for (const el of document.querySelectorAll('.is-glide')) el.classList.remove('is-glide'); // a drag: no lag
     keyCard.style.left = `${left}px`;
     if (moved) onKeyCardMove?.(switched);
     const kh = `${keyCard.offsetHeight}px`;
@@ -1623,7 +1624,8 @@ function mountCurveEditor(root, { updateKey, keys, onToggle, anchor, keepOpen })
   /** Line the popover up with its anchor: over the key card, flush with its left edge; otherwise a little left of
    *  the ease button. With animate, it glides there (the key card moved to another key). */
   function place(animate = false, glide = null) {
-    if (!api.open || !anchor || mode === 'speed') return;
+    if (!api.open || !anchor) return;
+    if (mode === 'speed') { pop.style.left = ''; return; } // Playback: its own spot, not over a key
     const a = anchor();
     const r = a && a.getClientRects().length ? a.getBoundingClientRect() : null;
     if (!r) return;
