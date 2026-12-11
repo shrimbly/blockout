@@ -58,6 +58,7 @@ export const ICONS = {
   aim: s('<path d="M2 5.5V2h3.5M10.5 2H14v3.5M14 10.5V14h-3.5M5.5 14H2v-3.5"/><circle cx="8" cy="8" r="1.5"/>'),
   // image mode
   aperture: s('<circle cx="8" cy="8" r="6"/><path d="M8 2l3 5.2M14 8H8M11 13.2 8 8M5 13.2 8 8M2 8h6M5 2.8 8 8"/>'),
+  shutter: s('<circle cx="8" cy="8" r="6"/><circle cx="8" cy="8" r="3.6" fill="currentColor" stroke="none"/>'),
   thirds: s('<rect x="2" y="3" width="12" height="10" rx="1.5"/><path d="M6 3v10M10 3v10M2 6.33h12M2 9.67h12"/>'),
   star: s('<path d="M8 2.2l1.8 3.7 4 .6-2.9 2.8.7 4L8 11.4l-3.6 1.9.7-4L2.2 6.5l4-.6z"/>'),
   starFill: s('<path d="M8 2.2l1.8 3.7 4 .6-2.9 2.8.7 4L8 11.4l-3.6 1.9.7-4L2.2 6.5l4-.6z" fill="currentColor"/>'),

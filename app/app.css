@@ -845,7 +845,10 @@ body.is-morphing :is(#timeline, .imgdock) { z-index: 10; }
 body.is-morphing #timeline :is(.tl-track, .tl-lanes, .tl-shots, .tl-body) { pointer-events: none; }
 
 /* Capture: save the frame as it is to the takes */
-.imgd-capture { margin-left: 6px; }
+.imgd-capture-split { display: inline-flex; margin-left: 6px; }
+.imgd-capture-split .imgd-capture { border-top-right-radius: 0; border-bottom-right-radius: 0; }
+.imgd-capture-more { width: 24px; padding: 0; justify-content: center; border-top-left-radius: 0; border-bottom-left-radius: 0; box-shadow: inset 1px 0 0 color-mix(in srgb, var(--cc-surface-solid) 22%, transparent); }
+.imgd-capture-more svg { width: 10px; height: 10px; }
 .imgd-capture svg { width: 13px; height: 13px; }
 .capture-flash { position: fixed; z-index: 30; pointer-events: none; background: #fff; opacity: 0; }
 

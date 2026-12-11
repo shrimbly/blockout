@@ -65,9 +65,12 @@ export function mountImageMode({ viewport, beside, compare, chat }) {
   const matchLabel = h('span.cc-btn__label');
   const matchBtn = h('button.cc-btn.cc-btn--ghost.imgd-match', { type: 'button', onClick: () => matchShot() }, icon('camera'), matchLabel);
   // one button takes the frame as it is and puts it in the image prompt, where it sets the layout
-  const captureBtn = button({ icon: 'aperture', label: 'Capture', kind: 'primary', title: 'Capture the frame into the image prompt, as the layout (C). Again swaps in the new frame', onClick: () => capture() });
+  const captureBtn = button({ icon: 'shutter', label: 'Capture', kind: 'primary', title: 'Capture the frame into the image prompt, as the layout (C). Again swaps in the new frame', onClick: () => capture() });
   captureBtn.classList.add('imgd-capture');
-  const camRow = h('div.imgd-row.imgd-cam', {}, dockSeg, h('span.cc-divider'), lensField, fstopField, rollField, h('span.cc-divider'), aspectBtn, gridBtn, matchBtn, h('span.cc-spacer'), captureBtn);
+  // a split button: its chevron offers to download the frame (or the capture in the prompt) as a PNG
+  const captureMore = h('button.cc-btn.cc-btn--primary.imgd-capture-more', { type: 'button', title: 'More capture options', 'aria-label': 'More capture options', 'aria-haspopup': 'menu', onClick: () => toggleMenu(captureMenu, captureSplit) }, icon('chevronDown'));
+  const captureSplit = h('span.imgd-capture-split', {}, captureBtn, captureMore);
+  const camRow = h('div.imgd-row.imgd-cam', {}, dockSeg, h('span.cc-divider'), lensField, fstopField, rollField, h('span.cc-divider'), aspectBtn, gridBtn, matchBtn, h('span.cc-spacer'), captureSplit);
 
   // ---------- scrub the video: the shots end to end, as the export plays them ----------
   // Dragging moves the playhead and puts the camera where the shot camera is at that moment, as in the shot
@@ -179,17 +182,18 @@ export function mountImageMode({ viewport, beside, compare, chat }) {
   const modelMenu = h('div.cc-panel.imgm.imgm--model', { hidden: true, role: 'menu' });
   const countMenu = h('div.cc-panel.imgm', { hidden: true, role: 'menu' });
   const takeMenu = h('div.cc-panel.imgm.imgm--take', { hidden: true, role: 'menu' });
-  document.body.append(aspectMenu, modelMenu, countMenu, takeMenu);
-  const menus = [aspectMenu, modelMenu, countMenu, takeMenu];
+  const captureMenu = h('div.cc-panel.imgm', { hidden: true, role: 'menu' });
+  document.body.append(aspectMenu, modelMenu, countMenu, takeMenu, captureMenu);
+  const menus = [aspectMenu, modelMenu, countMenu, takeMenu, captureMenu];
   let menuAnchor = null;
   function toggleMenu(menu, anchor, on = menu.hidden) {
     for (const m of menus) if (m !== menu) m.hidden = true;
     menu.hidden = !on;
     menuAnchor = on ? anchor : null;
     if (!on) return;
-    if (menu === aspectMenu) fillAspectMenu(); else if (menu === modelMenu) fillModelMenu(); else if (menu === countMenu) fillCountMenu();
+    if (menu === aspectMenu) fillAspectMenu(); else if (menu === modelMenu) fillModelMenu(); else if (menu === countMenu) fillCountMenu(); else if (menu === captureMenu) fillCaptureMenu();
     const r = anchor.getBoundingClientRect();
-    const right = menu === takeMenu; // the take's menu hangs from its ⋯ at the frame's right edge
+    const right = menu === takeMenu || menu === captureMenu; // these hang from their button's right edge
     menu.style.left = `${Math.max(12, Math.min(innerWidth - menu.offsetWidth - 12, right ? r.right - menu.offsetWidth : r.left))}px`;
     menu.style.top = `${r.top - menu.offsetHeight - 6}px`;
   }
@@ -365,6 +369,10 @@ export function mountImageMode({ viewport, beside, compare, chat }) {
     refreshGenerate();
   }
   input.addEventListener('input', autosize);
+  // size it again whenever its width changes, and when it first shows (hidden, it has no height to measure), so a
+  // restored or wrapped prompt never sits clipped until you type
+  let inputW = 0;
+  new ResizeObserver(([e]) => { const w = Math.round(e.contentRect.width); if (w && w !== inputW) { inputW = w; autosize(); } }).observe(input);
   input.addEventListener('keydown', (e) => {
     e.stopPropagation(); // keep scene shortcuts out of typing
     if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); generate(); }
@@ -432,10 +440,7 @@ export function mountImageMode({ viewport, beside, compare, chat }) {
       settleStill();
       await viewport.loaded();
       if (!isImage()) return; // left image mode while a model loaded: the free camera is the video one again
-      const s = settings(), [a, b] = aspectOf(s.aspect), long = CAPTURE_LONG[s.size] || 2048;
-      const w = a >= b ? long : Math.round(long * a / b), hh = a >= b ? Math.round(long * b / a) : long;
-      const camera = viewport.freePose();
-      const c = viewport.renderShot(store.state.time, w, hh, { view: 'free', grid: false });
+      const s = settings(), { c, w, hh, camera } = renderFrame();
       shutter();
       const up = await store.post('/api/image/file', { data: c.toDataURL('image/png'), name: 'capture' });
       if (!up.ok) throw new Error(up.error || 'could not save the frame');
@@ -451,6 +456,41 @@ export function mountImageMode({ viewport, beside, compare, chat }) {
     } catch (e) {
       toast(`Could not capture: ${e.message}`, { kind: 'error' });
     } finally { capturing = false; captureBtn.disabled = false; }
+  }
+  // the frame as Capture takes it: the free camera, at the image's aspect and size, without the thirds grid
+  function renderFrame() {
+    const s = settings(), [a, b] = aspectOf(s.aspect), long = CAPTURE_LONG[s.size] || 2048;
+    const w = a >= b ? long : Math.round(long * a / b), hh = a >= b ? Math.round(long * b / a) : long;
+    return { c: viewport.renderShot(store.state.time, w, hh, { view: 'free', grid: false }), w, hh, camera: viewport.freePose() };
+  }
+  const stamp = () => new Date().toISOString().slice(0, 19).replace(/[-:]/g, '').replace('T', '-');
+  function saveAs(href, name) { const a = h('a', { href, download: name }); document.body.append(a); a.click(); a.remove(); }
+  // Download frame: the same image Capture would take, saved as a PNG; the image prompt is left as it is
+  async function downloadFrame() {
+    if (capturing || !store.doc) return;
+    capturing = true;
+    try {
+      settleStill();
+      await viewport.loaded();
+      if (!isImage()) return;
+      const { c } = renderFrame();
+      shutter();
+      const blob = await new Promise((res) => c.toBlob(res, 'image/png'));
+      if (!blob) throw new Error('could not encode the frame');
+      const url = URL.createObjectURL(blob);
+      saveAs(url, `${store.doc.meta.name || 'blockout'}-frame-${stamp()}.png`);
+      setTimeout(() => URL.revokeObjectURL(url), 4000);
+    } catch (e) {
+      toast(`Could not download the frame: ${e.message}`, { kind: 'error' });
+    } finally { capturing = false; }
+  }
+  function fillCaptureMenu() {
+    const cap = refs.find((r) => r.capture && r.file);
+    const item = (ic, label, fn, extra) => h('button.imgm-item', { type: 'button', role: 'menuitem', onClick: fn }, icon(ic), h('span', {}, label), extra ? h('span.imgm-about.imgm-right', {}, extra) : null);
+    captureMenu.replaceChildren(
+      item('shutter', 'Capture into the image prompt', () => capture(), 'C'),
+      item('download', 'Download frame', () => downloadFrame(), 'PNG'),
+      ...(cap ? [item('download', 'Download the capture in the prompt', () => saveAs(`/images/${cap.file}`, `${store.doc?.meta.name || 'blockout'}-capture${cap.file.slice(cap.file.lastIndexOf('.'))}`))] : []));
   }
   // the frame flies from the viewport into its place in the image prompt
   function fly(canvas, file, swapped) {

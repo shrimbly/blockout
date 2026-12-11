@@ -1383,6 +1383,14 @@ try {
   ok(caps.length === 2 && Math.abs(caps[1].camera.position[0] - 6) < 0.05 && Math.abs(caps[1].camera.position[2] - 3) < 0.05, `C captures, with the agent's latest camera (${caps[1]?.camera.position.join(',')})`);
   await page.waitForSelector(`.imgc-ref[data-file="${caps[1].file}"]`, { timeout: 3000 });
   ok(await page.locator('.imgc-ref').count() === 2 && (await page.getAttribute('.imgc-ref:first-child', 'data-file')) === caps[1].file, 'C again swaps the new frame in for the old one');
+  // Capture is a split button: its chevron downloads the frame, or the capture in the prompt
+  await page.click('.imgd-capture-more');
+  const [frameDl] = await Promise.all([page.waitForEvent('download', { timeout: 5000 }), page.click('.imgm-item:has-text("Download frame")')]);
+  ok(/-frame-.*\.png$/.test(frameDl.suggestedFilename()) && (await getTakes()).filter((t) => t.capture).length === 2 && await page.locator('.imgc-ref').count() === 2,
+    `the Capture menu downloads the frame as a PNG without touching the prompt (${frameDl.suggestedFilename()})`);
+  await page.click('.imgd-capture-more');
+  const [capDl] = await Promise.all([page.waitForEvent('download', { timeout: 5000 }), page.click('.imgm-item:has-text("in the prompt")')]);
+  ok(/-capture\.png$/.test(capDl.suggestedFilename()), 'and downloads the capture in the prompt');
   // the images shown on an image request sit as a small fan behind the prompt, spreading on hover
   const fanW = async () => page.$eval('.chat-msg--user .chat-fan .chat-img', (a) => a.getBoundingClientRect().width);
   const restW = await fanW();
