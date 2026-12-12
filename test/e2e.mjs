@@ -1217,7 +1217,7 @@ try {
   await page.evaluate(() => window.canvas.store.set({ selection: 'chip' }));
   await page.waitForTimeout(150);
   ok(await page.evaluate(() => !!document.querySelector('.sel-box .tl-objkey:not([hidden])')), 'the object chip carries its Key button');
-  await page.hover('.tl-bar > .cc-btn:first-child');
+  await page.hover('.tl-bar > .tl-play');
   await page.waitForTimeout(100);
   ok(await page.evaluate(() => !document.querySelector('.tl-playmenu').hidden), 'hovering Play shows Loop and Play all');
   const loop0 = await page.evaluate(() => window.canvas.store.state.loop);
@@ -1318,6 +1318,142 @@ try {
   ok(JSON.parse(await page.evaluate(() => localStorage.getItem('cc-panel-sizes'))).chat === Math.round(ch1.w), 'panel sizes are remembered');
   await page.dblclick('.cc-resize--top'); await page.dblclick('.cc-resize--left'); await page.waitForTimeout(250);
   ok((await rect('#timeline')).h === tl0.h && (await rect('#prompt')).w === ch0.w, 'double-clicking a handle resets it');
+  // --- image mode: the timeline folds into the image dock, the frame takes the image's aspect, a take opens in the frame ---
+  await page.evaluate(() => window.canvas.store.set({ view: 'free' }));
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('i');
+  await page.waitForTimeout(700);
+  const im = await page.evaluate(() => ({ mode: window.canvas.store.state.mode, tl: getComputedStyle(document.getElementById('timeline')).display, dock: !document.getElementById('imagedock').hidden, f: window.canvas.viewport.shotFrame }));
+  ok(im.mode === 'image' && im.tl === 'none' && im.dock && im.f && Math.abs(im.f.w / im.f.h - 16 / 9) < 0.02, 'I switches to image mode: the timeline goes, the dock shows, the frame is 16:9');
+  ok(await page.isVisible('.chat-kind-row') && await page.isVisible('.chat-image-slot .imgc-input') && await page.isHidden('.chat-input-row'), 'the chat input becomes the image prompt, with a Chat | Image switch');
+  await page.click('.chat-kind button[data-value="chat"]');
+  ok(await page.isVisible('.chat-input-row') && await page.isHidden('.chat-image-slot'), 'the switch goes back to the normal chat');
+  await page.click('.chat-kind button[data-value="image"]');
+  const dockTop = (await rect('#imagedock')).y;
+  ok(im.f.y + im.f.h < dockTop, 'the frame stays above the image dock');
+  // the video, scrubbed in image mode: the camera follows the shot camera, then stays there to move freely
+  ok(await page.isVisible('#imagedock .imgd-scrub-track'), 'image mode has a scrub bar under the camera row');
+  const sb = await rect('.imgd-scrub-track');
+  await page.mouse.move(sb.x + sb.w * 0.2, sb.y + sb.h / 2); await page.mouse.down();
+  await page.mouse.move(sb.x + sb.w * 0.6, sb.y + sb.h / 2, { steps: 4 });
+  const scrub = await page.evaluate(async () => {
+    const { sampleCamera } = await import('/core/curves.js');
+    const { shotList } = await import('/core/doc.js');
+    const st = window.canvas.store, all = shotList(st.doc), T = all.reduce((n, x) => n + x.timeline.duration, 0);
+    let at = 0; for (const x of all) { if (x.active) break; at += x.timeline.duration; }
+    const want = sampleCamera(st.doc.timeline, st.state.time), got = window.canvas.viewport.freePose();
+    return { g: (at + st.state.time) / T, d: Math.hypot(...want.position.map((v, i) => v - got.position[i])) };
+  });
+  ok(Math.abs(scrub.g - 0.6) < 0.05 && scrub.d < 0.01, `scrubbing moves the playhead and puts the camera on the shot camera (${JSON.stringify(scrub)})`);
+  await page.mouse.up();
+  await page.waitForTimeout(900);
+  const kept0 = await page.evaluate(() => window.canvas.store.doc.image?.camera?.position);
+  const free0 = await page.evaluate(() => window.canvas.viewport.freePose().position);
+  ok(kept0 && Math.hypot(...kept0.map((v, i) => v - free0[i])) < 0.01, 'letting go keeps that camera as the still, free to move');
+  // the agent sets the still camera (even mid-glide): the live camera goes there and Generate uses it
+  await page.evaluate(() => window.canvas.viewport.glideTo({ position: [9, 3, 9], target: [0, 1, 0], fov: 50 }, 400));
+  await fetch(`http://127.0.0.1:${PORT}/api/op`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ops: { op: 'image', camera: { position: [4, 2, 6], target: [0, 1, 0], fov: 40 } } }) });
+  await page.waitForTimeout(1400);
+  const still = await page.evaluate(() => window.canvas.viewport.freePose());
+  ok(Math.abs(still.position[0] - 4) < 0.05 && Math.abs(still.position[2] - 6) < 0.05, `a still camera set by the agent mid-glide is applied after it (${still.position.join(',')})`);
+  await page.click('.imgd-aspect'); await page.click('.imgm-item:has-text("4:5")'); await page.waitForTimeout(700);
+  const f45 = await page.evaluate(() => window.canvas.viewport.shotFrame);
+  ok(Math.abs(f45.w / f45.h - 0.8) < 0.02, 'picking 4:5 reframes the still');
+  const getTakes = async () => (await (await fetch(`http://127.0.0.1:${PORT}/api/takes`)).json()).takes;
+  const setStill = (x, z) => fetch(`http://127.0.0.1:${PORT}/api/op`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ops: { op: 'image', camera: { position: [x, 2, z], target: [0, 1, 0], fov: 40 } } }) });
+  // Capture pressed while a still camera set by the agent waits for a glide: the capture uses that camera
+  await page.evaluate(() => window.canvas.viewport.glideTo({ position: [9, 3, 9], target: [0, 1, 0], fov: 50 }, 3000));
+  await setStill(5, 5);
+  await page.waitForFunction(() => window.canvas.store.doc.image?.camera?.position?.[0] === 5);
+  await page.click('.imgd-capture');
+  let caps = [];
+  for (let i = 0; i < 50 && !caps.length; i++) { caps = (await getTakes()).filter((t) => t.capture); if (!caps.length) await page.waitForTimeout(100); }
+  const cap1 = caps[0];
+  ok(cap1 && cap1.status === 'done' && cap1.aspect === '4:5' && cap1.width < cap1.height, `Capture saves the frame to the takes (${JSON.stringify(cap1 && [cap1.status, cap1.aspect, cap1.width, cap1.height])})`);
+  ok(cap1 && Math.abs(cap1.camera.position[0] - 5) < 0.05 && Math.abs(cap1.camera.position[2] - 5) < 0.05, `Capture mid-glide uses the agent's still camera (${cap1?.camera.position.join(',')})`);
+  ok((await fetch(`http://127.0.0.1:${PORT}/images/${cap1.file}`)).status === 200, 'the capture image is served');
+  // Capture puts the frame straight in the image prompt, as the layout
+  await page.waitForSelector(`.imgc-ref[data-file="${cap1.file}"]`, { timeout: 3000 });
+  ok(await page.locator('.imgc-ref').count() === 1 && await page.isVisible('.imgc-ref .imgc-layout') && await page.isVisible('.chat-image-slot'), 'Capture puts the frame in the image prompt as the layout');
+  ok(await page.locator('#imagedock .imgd-take').count() === 0, 'the dock has no strip of thumbnails');
+  // a photo added after it goes after it: the frame keeps the layout place
+  await page.setInputFiles('.imgc input[type=file]', { name: 'face.png', mimeType: 'image/png', buffer: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64') });
+  await page.waitForFunction(() => document.querySelectorAll('.imgc-ref:not(.is-pending)').length === 2);
+  ok((await page.getAttribute('.imgc-ref:first-child img', 'src')).endsWith(cap1.file), 'the frame stays first in the image prompt');
+  await page.fill('.imgc-input', 'a red coat at dusk');
+  await page.click('.imgc-go');
+  let tk;
+  for (let i = 0; i < 50 && !tk?.request; i++) { tk = (await getTakes()).find((t) => !t.capture); if (!tk?.request) await page.waitForTimeout(100); }
+  ok(tk && tk.request && tk.frame === cap1.file && tk.aspect === '4:5' && Math.abs(tk.camera.position[0] - 5) < 0.05, `Generate sends the capture as the layout image (${JSON.stringify(tk && [tk.frame, tk.aspect])})`);
+  await page.waitForSelector(`.chat-takes .imgd-take[data-take="${tk.id}"].is-pending`, { timeout: 5000 });
+  ok(await page.locator(`.imgd-strip .imgd-take[data-take="${tk.id}"]`).count() === 0 && await page.evaluate(() => document.querySelector('.chat-takes').previousElementSibling?.matches('.chat-msg--user')),
+    'a generated take shows in the chat right under its request, not in the dock');
+  await fetch(`http://127.0.0.1:${PORT}/api/take/file?id=${tk.id}&name=out.png`, { method: 'POST', body: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64') });
+  await page.waitForSelector('.chat-takes .imgd-take.is-new img', { timeout: 5000 });
+  await page.click('.chat-takes .imgd-take.is-new .imgd-open');
+  const card = await rect('.tv-card'), vw = await page.evaluate(() => [innerWidth, innerHeight]);
+  ok(await page.isVisible('.take-view .tv-take') && Math.abs(card.x + card.w / 2 - vw[0] / 2) < 4 && Math.abs(card.y + card.h / 2 - vw[1] / 2) < 4, 'a finished take opens centered over the dimmed app');
+  ok(await page.textContent('.tv-title') === `Take ${tk.id.slice(5)}` && await page.isVisible('.tv-line') && !(await page.textContent('.tv-meta')).includes(' of '), 'it is titled, with no count, and compares against its layout image');
+  ok(await page.evaluate(() => getComputedStyle(document.querySelector('.tv-box')).cursor) !== 'ew-resize', 'the image keeps the normal cursor; only the line resizes');
+  ok(await page.locator(`.tv-reel-item.is-on[data-take="${tk.id}"]`).count() === 1, 'the lightbox reel marks the open take');
+  await page.keyboard.press('Escape');
+  await page.waitForSelector('.take-view', { state: 'hidden', timeout: 2000 }).catch(() => {});
+  ok(await page.isHidden('.take-view'), 'Esc closes it');
+  // C captures too, during the reconcile glide itself, with the agent's latest camera
+  await page.waitForTimeout(400);
+  await page.evaluate(() => { window.canvas.viewport.glideTo({ position: [9, 3, 9], target: [0, 1, 0], fov: 50 }, 0); });
+  await setStill(6, 4);
+  await page.waitForFunction(() => window.canvas.viewport.glide);
+  await setStill(6, 3);
+  await page.waitForFunction(() => window.canvas.store.doc.image?.camera?.position?.[2] === 3);
+  await page.locator('#viewport canvas, canvas').first().focus().catch(() => {});
+  await page.keyboard.press('c');
+  for (let i = 0; i < 50 && caps.length < 2; i++) { caps = (await getTakes()).filter((t) => t.capture); if (caps.length < 2) await page.waitForTimeout(100); }
+  ok(caps.length === 2 && Math.abs(caps[1].camera.position[0] - 6) < 0.05 && Math.abs(caps[1].camera.position[2] - 3) < 0.05, `C captures, with the agent's latest camera (${caps[1]?.camera.position.join(',')})`);
+  await page.waitForSelector(`.imgc-ref[data-file="${caps[1].file}"]`, { timeout: 3000 });
+  ok(await page.locator('.imgc-ref').count() === 2 && (await page.getAttribute('.imgc-ref:first-child', 'data-file')) === caps[1].file, 'C again swaps the new frame in for the old one');
+  // Capture is a split button: its chevron downloads the frame, or the capture in the prompt
+  await page.click('.imgd-capture-more');
+  const [frameDl] = await Promise.all([page.waitForEvent('download', { timeout: 5000 }), page.click('.imgm-item:has-text("Download frame")')]);
+  ok(/-frame-.*\.png$/.test(frameDl.suggestedFilename()) && (await getTakes()).filter((t) => t.capture).length === 2 && await page.locator('.imgc-ref').count() === 2,
+    `the Capture menu downloads the frame as a PNG without touching the prompt (${frameDl.suggestedFilename()})`);
+  await page.click('.imgd-capture-more');
+  const [capDl] = await Promise.all([page.waitForEvent('download', { timeout: 5000 }), page.click('.imgm-item:has-text("in the prompt")')]);
+  ok(/-capture\.png$/.test(capDl.suggestedFilename()), 'and downloads the capture in the prompt');
+  // the images shown on an image request sit as a small fan behind the prompt, spreading on hover
+  const fanW = async () => page.$eval('.chat-msg--user .chat-fan .chat-img', (a) => a.getBoundingClientRect().width);
+  const restW = await fanW();
+  await page.hover('.chat-msg--user .chat-fan');
+  await page.waitForTimeout(400);
+  ok(restW < 50 && await fanW() > 60, `a request's images are a small fan that spreads on hover (${Math.round(restW)} → ${Math.round(await fanW())} px)`);
+  // they open in the lightbox, as their own set
+  await page.click(`.chat-msg--user .chat-img[href$="${cap1.file}"]`);
+  ok(await page.isVisible('.take-view .tv-take') && await page.isHidden('.tv-line') && await page.textContent('.tv-title') === 'Layout', 'a request\'s layout capture opens in the lightbox, with no compare');
+  ok(await page.locator('.tv-reel-item').count() === 2 && await page.isVisible('.tv-reel-wrap'), 'its reel holds the request\'s input images');
+  await page.keyboard.press('ArrowRight');
+  await page.waitForTimeout(350);
+  ok(await page.textContent('.tv-title') === 'Reference 1' && (await page.getAttribute('.tv-take', 'src')).startsWith('/images/'), '→ steps to the photo sent with it');
+  await page.mouse.click(5, 5);
+  await page.waitForSelector('.take-view', { state: 'hidden', timeout: 2000 }).catch(() => {});
+  ok(await page.isHidden('.take-view'), 'clicking the dimmed backdrop closes it');
+  // leaving image mode while the agent's still camera waits for a glide keeps that camera
+  await page.evaluate(() => window.canvas.viewport.glideTo({ position: [9, 3, 9], target: [0, 1, 0], fov: 50 }, 3000));
+  await setStill(3, 7);
+  await page.waitForFunction(() => window.canvas.store.doc.image?.camera?.position?.[0] === 3);
+  await page.keyboard.press('i');
+  await page.waitForTimeout(700);
+  const kept = await page.evaluate(() => window.canvas.store.doc.image.camera.position);
+  ok(Math.abs(kept[0] - 3) < 0.05 && Math.abs(kept[2] - 7) < 0.05, `leaving mid-glide keeps the agent's still camera (${kept.join(',')})`);
+  ok(await page.evaluate(() => window.canvas.store.state.mode === 'video' && getComputedStyle(document.getElementById('timeline')).display !== 'none' && document.getElementById('imagedock').hidden), 'I again brings the timeline back');
+  ok(await page.isHidden('.chat-kind-row') && await page.isVisible('.chat-input-row'), 'and the chat input is the chat again');
+  // from the shot view: in and back out, the camera glides back to the shot camera before the shot view takes over
+  await page.evaluate(() => window.canvas.store.set({ view: 'shot' }));
+  await page.keyboard.press('i'); await page.waitForTimeout(700);
+  await page.keyboard.press('i'); await page.waitForTimeout(120);
+  const back = await page.evaluate(() => ({ view: window.canvas.store.state.view, gliding: !!window.canvas.viewport.glide }));
+  await page.waitForTimeout(500);
+  const end = await page.evaluate(() => window.canvas.store.state.view);
+  ok(back.view === "free" && back.gliding && end === "shot", `leaving image mode glides back to the shot camera, then the shot view takes over (${JSON.stringify(back)} → ${end})`);
   ok(errors.length === 0, `no page errors${errors.length ? `: ${errors.join(' | ')}` : ''}`);
 } finally {
   await browser.close();

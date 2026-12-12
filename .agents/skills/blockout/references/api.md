@@ -72,6 +72,7 @@ Send one op or an array (applied atomically: all or nothing, one undo step).
 | `shot.update` | `id?` (default active), `name` | `{ id, name }` |
 | `shot.move` | `id?`, `to` (1-based position in the sequence) | `{ id, order }` |
 | `shot.remove` | `id?` (not the last shot; removing the active one activates its neighbour) | `{ removed, active }` |
+| `image` | Image mode's settings (`doc.image`): `aspect` (16:9, 3:2, 4:5, 1:1, 9:16, 21:9), `model` (nano-banana-3, nano-banana-pro, nano-banana-2, seedream-5.5), `size` (1K, 2K, 4K), `count` (1, 2, 4 takes per Generate), `grid` (thirds over the frame), `camera` (the still camera `{ position, target, fov, roll?, fstop? }`; `null` clears it) | `{ image }` |
 | `controls.set` | `key`, `value` (any JSON; omit to delete) — state for custom controls | `{ key }` |
 | `load` | `doc` — replace the whole scene | |
 | `batch` | `ops: []` | `{ results }` |
@@ -244,6 +245,23 @@ removes one. Never read the secrets file, echo a key or ask the user to type one
 `canvas shots`, `canvas shot <id|name|n>` (switch), `canvas shot-add [--name] [--from id] [--blank] [--stay] [--start s] [--length s] [--frame]`,
 `canvas shot-cut <t> [--name n] [--stay]` (split the active shot at t), `canvas shot-set [id] [--name n] [--to position] [--start s]`, `canvas shot-rm <id>`. `canvas ls` lists them.
 
+## Image mode
+
+The tab's Video | Image switch (key I, `canvas mode image|video`). In image mode the timeline folds into a dock
+under the frame: the still camera (lens, f/, roll, aspect, thirds, Match shot), Capture and a scrub bar (the shots end to end; dragging puts the camera on the shot camera at that
+moment, and letting go keeps it as the still); the chat
+input becomes the image prompt with Generate, and each request's takes show under it in the chat. The still camera is the free camera seen through a frame at the
+image's aspect; it is kept in `doc.image.camera`, apart from video's free view. Capture (key C) saves the frame
+as it is as a done take with `capture: true` and puts it first in the image prompt as the layout (pressing it again
+swaps in the new frame). The user can also add takes from the chat (Add to prompt) or upload images. Generate opens one take per image and sends a
+prompt with `image: { takes, frame?, refs, prompt, model, size, aspect, count }`, where `frame` is the first
+image (it sets the layout) and is absent when the user added none; the blockout-render skill's
+references/image.md handles it. Takes are not in the doc (undo never
+drops one): `<scene folder>/images/takes.json`, `canvas takes`, `canvas take <id> --file <png> | --fail "why"
+| --rm`. A take is `{ id, status: pending|done|failed, prompt, model, size, aspect, camera?, frame?, refs,
+request, capture?, file?, seed?, width?, height?, seen?, error?, at, doneAt? }`. Takes still pending
+for a request count as a running job, so the Stop hook holds the session until each one is filled or failed.
+
 ## Save / load
 
 `canvas save [name] [--overwrite]`, `canvas load <name>`, `canvas saves`, `canvas save-rm <name>` (moves it to
@@ -264,8 +282,12 @@ removes one. Never read the secrets file, echo a key or ask the user to type one
 | `POST /api/load` | `{ name }` | `{ name, objects, keys }` (undoable) |
 | `POST /api/save/delete` | `{ name }` | `{ name, moved, current }`: the save and its thumbnail move to `saved/.deleted/` |
 | `POST /api/model?name=dancer.glb` | raw GLB bytes | `{ file, name, path, url, bytes, clips: [{ name, length }], height, meshes, skins }`: stored in the scene folder's `models/`; then add it with `{ op: 'add', type: 'model', file }` |
+| `GET /api/takes` | | `{ takes, dir }` |
+| `POST /api/takes` | `{ op: add\|update\|remove, id?, … }` (take fields as above) | `{ result, dir }` |
+| `POST /api/take/file?id=take-3&name=a.png&seed=&width=&height=` | raw image bytes | saves it in `images/` and marks the take done |
+| `POST /api/image/file` | `{ data: <data URL>, name }` | `{ file, url, path }`: a frame or reference in `images/` |
 | `POST /api/audio?name=song.mp3` | raw audio bytes | `{ file, name, path, url }`: stored in the scene folder's `audio/`; then set it with the `audio` op |
-| `POST /api/rpc` | `{ method, params, timeout? }` (methods: camera, state, seek, play, pause, view, select, frame, snapshot, storyboard, inspect, export, audio) | `{ ok, result }` |
+| `POST /api/rpc` | `{ method, params, timeout? }` (methods: camera, state, seek, play, pause, view, mode, select, frame, snapshot, storyboard, inspect, export, audio) | `{ ok, result }` |
 | `GET /api/prompt/next?wait=600` | long poll | `{ prompt }` or `{ prompt: null }` on timeout |
 | `POST /api/chat/file?name=render.mp4` | raw bytes of a video or image | `{ file, name, type, url, path }`: for `files` on `/api/say` |
 | `POST /api/say` | `{ text, reply?, done?, files?: [{ file, name? }] }` | the reply, with any attached files; 409 while a high detail review is unfinished |
@@ -279,7 +301,7 @@ removes one. Never read the secrets file, echo a key or ask the user to type one
 | `GET /api/chats` | | past chats, newest first: `{ chats: [{ id, title, startedAt, endedAt, count }] }` |
 | `GET /api/chats/get?id=<id>` | | `{ chat: { id, title, startedAt, endedAt, prompts, messages } }` |
 | `POST /api/listen` | `{ on, session?, cwd? }` | the agent session that owns listen mode |
-| `GET /api/events` | Server-Sent Events: doc, status, prompt, say, rpc, reload | |
+| `GET /api/events` | Server-Sent Events: doc, status, prompt, say, rpc, reload, takes | |
 
 Prompt objects: `{ id, text, status: pending|taken|done, context: { selection: [..], time, duration, shot?, view, key, camera: { position, target, fov } } }`
 (`shot` is set when the scene has more than one).

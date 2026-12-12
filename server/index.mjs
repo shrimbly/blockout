@@ -14,7 +14,8 @@ import { normalizeAsk, answerAsk } from '../core/ask.js';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import os from 'node:os';
-import { applyOps, createDoc, migrate, describe, shotList, AUDIO_FILE, MODEL_FILE } from '../core/doc.js';
+import { applyOps, createDoc, migrate, describe, shotList, imageOf, AUDIO_FILE, MODEL_FILE } from '../core/doc.js';
+import { applyTake, TAKE_FILE } from '../core/takes.js';
 import crypto from 'node:crypto';
 import { dataDir } from './paths.mjs';
 import { saveSecret, listSecrets } from './secrets.mjs';
@@ -86,6 +87,7 @@ export function startServer({ port = 5317, host = '127.0.0.1', scene, quiet = fa
   const uploadsDir = path.join(workDir, 'uploads');
   const audioDir = path.join(path.dirname(scenePath), 'audio'); // the timeline's audio tracks, shared by every save
   const modelsDir = path.join(path.dirname(scenePath), 'models'); // imported GLBs (model objects), shared by every save
+  const imagesDir = path.join(path.dirname(scenePath), 'images'); // image mode: takes, their blockout frames, takes.json
   fs.mkdirSync(workDir, { recursive: true });
   fs.mkdirSync(exportsDir, { recursive: true });
   const inboxPath = path.join(workDir, 'inbox.jsonl');
@@ -293,8 +295,16 @@ export function startServer({ port = 5317, host = '127.0.0.1', scene, quiet = fa
     return true;
   };
   const endAutoCards = () => { const now = Date.now(); for (const p of autoCards()) postProgress({ ...p, state: 'done', endedAt: now, updatedAt: now }); };
-  const runningJobs = () => [...progress.values()].filter((p) => p.state === 'running' && Date.now() - (p.updatedAt || p.startedAt) < 2 * 3600000)
-    .map((p) => ({ id: p.id, title: p.title, ...(p.auto ? { auto: true, note: p.note } : {}), ...(p.review ? { review: p.review.prompt, passes: p.review.passes.length } : {}), startedAt: p.startedAt, updatedAt: p.updatedAt || p.startedAt }));
+  // Takes the agent was asked for (image mode's Generate) and has not filled are a running job too: the user
+  // watches them tick in the dock, and nothing else would tell them if the agent went idle on them.
+  const takesJob = () => {
+    const open = takes.filter((t) => t.status === 'pending' && t.request && Date.now() - t.at < 2 * 3600000);
+    if (!open.length) return [];
+    const at = Math.min(...open.map((t) => t.at));
+    return [{ id: 'takes', title: `Generating ${open.length} image${open.length === 1 ? '' : 's'}`, takes: open.map((t) => t.id), startedAt: at, updatedAt: at }];
+  };
+  const runningJobs = () => [...[...progress.values()].filter((p) => p.state === 'running' && Date.now() - (p.updatedAt || p.startedAt) < 2 * 3600000)
+    .map((p) => ({ id: p.id, title: p.title, ...(p.auto ? { auto: true, note: p.note } : {}), ...(p.review ? { review: p.review.prompt, passes: p.review.passes.length } : {}), startedAt: p.startedAt, updatedAt: p.updatedAt || p.startedAt })), ...takesJob()];
 
   // ---------- high detail: build, then review from every side until a look finds nothing ----------
   // A prompt sent with the `/detail` command in the chat gets a Review card when the agent takes it. Each
@@ -403,6 +413,46 @@ export function startServer({ port = 5317, host = '127.0.0.1', scene, quiet = fa
   };
   const currentChat = () => ({ prompts: prompts.slice(-CURRENT), messages: foldProgress(readTail(logPath, Infinity)).slice(-CURRENT) });
 
+  // ---------- image mode takes: images/takes.json, outside the doc so undo never touches them ----------
+  const takesPath = path.join(imagesDir, 'takes.json');
+  let takes = [], takesLast = 0; // takesLast: the highest take number ever given out, so ids are never reused
+  try {
+    const t = JSON.parse(fs.readFileSync(takesPath, 'utf8'));
+    takes = t.takes || [];
+    // a catalogue from before `last` existed starts from its highest take, so that one is never given out again
+    takesLast = Math.max(t.last || 0, ...takes.map((x) => +(/^take-(\d+)$/.exec(x.id)?.[1] || 0)));
+  } catch (e) {
+    if (e.code !== 'ENOENT') console.error(`[canvas] could not read ${takesPath}: ${e.message}`);
+  }
+  function changeTakes(op) {
+    const { takes: next, result, last } = applyTake(takes, op, imageOf(doc), takesLast);
+    // written whole to a temporary file and renamed over, so a failed write never leaves a cut-off catalogue;
+    // the change is kept and sent to the tabs only once it is on disk
+    fs.mkdirSync(imagesDir, { recursive: true });
+    fs.writeFileSync(takesPath + '.tmp', JSON.stringify({ last, takes: next }, null, 1) + '\n');
+    fs.renameSync(takesPath + '.tmp', takesPath);
+    takes = next; takesLast = last;
+    broadcast('takes', { takes });
+    return result;
+  }
+  // Save an image the browser or the agent sends into images/, by a name made from its content.
+  function saveImage(body, stem, ext) {
+    if (!body.length) throw new Error('empty image');
+    const name = `${String(stem).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40) || 'image'}-${crypto.createHash('sha1').update(body).digest('hex').slice(0, 8)}.${ext}`;
+    if (!TAKE_FILE.test(name)) throw new Error(`bad image name "${name}"`);
+    fs.mkdirSync(imagesDir, { recursive: true });
+    fs.writeFileSync(path.join(imagesDir, name), body);
+    return name;
+  }
+  const imageExt = (name, body) => {
+    const e = path.extname(String(name || '')).toLowerCase().replace('.jpeg', '.jpg').slice(1);
+    if (['png', 'jpg', 'webp'].includes(e)) return e;
+    if (body[0] === 0x89 && body[1] === 0x50) return 'png';
+    if (body[0] === 0xff && body[1] === 0xd8) return 'jpg';
+    if (body.slice(0, 4).toString() === 'RIFF') return 'webp';
+    return null;
+  };
+
   // ---------- http ----------
   const readBody = (req, limit = 512 * 1024 * 1024) => new Promise((resolve, reject) => {
     const chunks = []; let n = 0;
@@ -449,6 +499,7 @@ export function startServer({ port = 5317, host = '127.0.0.1', scene, quiet = fa
     ['/uploads/', uploadsDir],
     ['/audio/', audioDir],
     ['/models/', modelsDir],
+    ['/images/', imagesDir],
     ['/', path.join(ROOT, 'app')],
   ];
 
@@ -551,6 +602,7 @@ export function startServer({ port = 5317, host = '127.0.0.1', scene, quiet = fa
       send(res, 'doc', { doc, rev, source: 'connect' });
       send(res, 'status', statusPayload());
       send(res, 'history', currentChat());
+      send(res, 'takes', { takes });
       req.on('close', () => clients.delete(id));
     },
     'POST /api/presence': async (req, res) => {
@@ -625,6 +677,41 @@ export function startServer({ port = 5317, host = '127.0.0.1', scene, quiet = fa
       json(res, 200, { ok: true, file, name: orig, path: path.join(modelsDir, file), url: `/models/${file}`, bytes: body.length, ...info });
     },
 
+    // ----- image mode -----
+    'GET /api/takes': (req, res) => json(res, 200, { ok: true, dir: imagesDir, takes }),
+    // add / update / remove a take (core/takes.js); the browser adds them on Generate, the agent finishes them
+    'POST /api/takes': async (req, res) => {
+      const body = await readJson(req);
+      if (body.source !== 'ui') touchAgent();
+      try { json(res, 200, { ok: true, result: changeTakes(body), dir: imagesDir }); } catch (e) { json(res, 400, { ok: false, error: e.message }); }
+    },
+    // the image of a take (canvas take <id> --file): saved into images/, and the take is done
+    'POST /api/take/file': async (req, res, url) => {
+      touchAgent();
+      const id = url.searchParams.get('id');
+      const body = await readBody(req, 200 * 1024 * 1024);
+      const ext = imageExt(url.searchParams.get('name'), body);
+      if (!ext) return json(res, 400, { ok: false, error: 'a take must be a png, jpg or webp image' });
+      try {
+        if (!takes.some((t) => t.id === id)) throw new Error(`no take "${id}" (takes: ${takes.map((t) => t.id).join(', ') || 'none'})`);
+        const file = saveImage(body, id, ext);
+        const extra = {};
+        for (const k of ['seed', 'width', 'height']) if (url.searchParams.get(k)) extra[k] = Number(url.searchParams.get(k));
+        changeTakes({ op: 'update', id, file, ...extra });
+        json(res, 200, { ok: true, id, file, path: path.join(imagesDir, file), url: `/images/${file}` });
+      } catch (e) { json(res, 400, { ok: false, error: e.message }); }
+    },
+    // an image for image mode from the browser: the blockout frame a Generate sends, or a reference image
+    'POST /api/image/file': async (req, res, url) => {
+      const { data, name } = await readJson(req);
+      const m = /^data:image\/(png|jpeg|webp);base64,(.+)$/.exec(String(data || ''));
+      if (!m) return json(res, 400, { ok: false, error: 'expected a png, jpeg or webp data URL' });
+      try {
+        const file = saveImage(Buffer.from(m[2], 'base64'), String(name || 'image').replace(/\.[a-z0-9]+$/i, ''), m[1] === 'jpeg' ? 'jpg' : m[1]);
+        json(res, 200, { ok: true, file, url: `/images/${file}`, path: path.join(imagesDir, file) });
+      } catch (e) { json(res, 400, { ok: false, error: e.message }); }
+    },
+
     // ----- prompts: canvas -> agent -----
     // Images for chat prompts: saved under .canvas/uploads so the agent can open them by path.
     'POST /api/chat/image': async (req, res) => {
@@ -653,7 +740,7 @@ export function startServer({ port = 5317, host = '127.0.0.1', scene, quiet = fa
       json(res, 200, { ok: true, ...chatFile(file, orig) });
     },
     'POST /api/prompt': async (req, res) => {
-      const { text, context, images, models, detail, video } = await readJson(req);
+      const { text, context, images, models, detail, video, image } = await readJson(req);
       const imgs = (Array.isArray(images) ? images : [])
         .map((f) => path.basename(String(f?.file || f)))
         .filter((f) => fs.existsSync(path.join(uploadsDir, f)))
@@ -665,11 +752,23 @@ export function startServer({ port = 5317, host = '127.0.0.1', scene, quiet = fa
         .filter((f) => MODEL_FILE.test(f.file) && fs.existsSync(path.join(modelsDir, f.file)))
         .slice(0, 8)
         .map((f) => ({ file: f.file, name: f.name || f.file, url: `/models/${f.file}`, path: path.join(modelsDir, f.file) }));
+      // image mode's Generate: the takes it opened, and the blockout frame and references (in images/) go to the agent
+      let img = null;
+      if (image && typeof image === 'object') {
+        const inImages = (f) => { const n = path.basename(String(f || '')); return TAKE_FILE.test(n) && fs.existsSync(path.join(imagesDir, n)) ? n : null; };
+        const frame = inImages(image.frame);
+        const refs = (Array.isArray(image.refs) ? image.refs : []).map(inImages).filter(Boolean).slice(0, 3);
+        const ids = (Array.isArray(image.takes) ? image.takes : []).map(String).filter((id) => takes.some((t) => t.id === id));
+        if (!ids.length) return json(res, 400, { ok: false, error: 'an image request needs its takes' });
+        img = { takes: ids, frame, refs, prompt: String(image.prompt || '').trim(), model: String(image.model || ''), size: String(image.size || ''), aspect: String(image.aspect || ''), count: ids.length };
+        for (const f of [frame, ...refs].filter(Boolean)) imgs.push({ file: f, url: `/images/${f}`, path: path.join(imagesDir, f) });
+      }
       if ((!text || !String(text).trim()) && !imgs.length && !mods.length) return json(res, 400, { ok: false, error: 'empty prompt' });
       const p = { id: `p${Date.now().toString(36)}`, text: String(text || '').trim(), context: context || {}, status: 'pending', at: Date.now() };
       if (imgs.length) p.images = imgs;
       if (mods.length) p.models = mods;
       if (detail === 'high') p.detail = 'high';
+      if (img) { p.image = img; for (const id of img.takes) changeTakes({ op: 'update', id, request: p.id }); }
       // A video in the chat the message is about (/upscale sends the latest one): the chat's copy, and the original
       // file the agent attached it from when that is known.
       const vf = video?.file && path.basename(String(video.file));

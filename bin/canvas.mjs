@@ -11,6 +11,7 @@ import { fileURLToPath } from 'node:url';
 import { PRIMITIVES, MOVES, createDoc, shotTimeline, PERSON_POSES, PERSON_JOINTS, parseJoints } from '../core/doc.js';
 import { EASES, lensToFov } from '../core/curves.js';
 import { shotBrief, briefText, timelineBrief, timelineText } from '../core/brief.js';
+import { takeLine } from '../core/takes.js';
 import { dataDir } from '../server/paths.mjs';
 import { normalizeAsk } from '../core/ask.js';
 import { readSecrets, listSecrets, removeSecret, secretsPath } from '../server/secrets.mjs';
@@ -138,6 +139,15 @@ Render (needs the canvas tab open)
                                                                  blockout video (mp4) of the whole timeline: every shot in
                                                                  order, cut together, with the audio; prints its path
   canvas export --shot <id> [same flags]                         just that one shot
+
+Image mode (the user frames a still and presses Generate; you run the image model, blockout-render skill)
+  canvas mode image|video                   switch the tab between image mode and the timeline
+  canvas image [--aspect 16:9|3:2|4:5|1:1|9:16|21:9] [--model nano-banana-3|nano-banana-pro|nano-banana-2|seedream-5.5]
+               [--size 1K|2K|4K] [--count 1|2|4] [--grid on|off]   the still's settings (no flags: print them)
+  canvas takes [--json]                     the takes: id, status, model, size, aspect, prompt (files in <scene>/images/)
+  canvas take <id> --file <image> [--seed n --width w --height h]   the take's image is ready: it shows in the dock
+  canvas take <id> --fail "why"             the take could not be made (say why in plain words)
+  canvas take <id> [--rm]                    delete the take; no flag prints it
 
 Prompts from the canvas
   canvas wait [--timeout 600] [--json]      block until the user types a prompt in the canvas; prints it.
@@ -333,11 +343,16 @@ function formatPrompt(p) {
   if (p.images?.length) lines.push(`images attached (open each with your Read tool): ${p.images.map((i) => i.path).join(' | ')}`);
   if (p.models?.length) lines.push(`GLB models attached, NOT in the scene yet (add one only if the message asks, with: canvas import <path> [--pos x,y,z]): ${p.models.map((m) => `${m.name} → ${m.path}`).join(' | ')}`);
   if (p.detail === 'high') lines.push(HIGH_DETAIL);
+  if (p.image) {
+    const im = p.image;
+    lines.push(`image request from image mode: ${im.count} take${im.count === 1 ? '' : 's'} (${im.takes.join(', ')}), model ${im.model}, ${im.size}, aspect ${im.aspect}. ${im.frame ? `The first image above sets the layout (a capture of the blockout or an earlier take the user picked): keep its layout.${im.refs?.length ? ` The other ${im.refs.length} ${im.refs.length === 1 ? 'is a reference' : 'are references'}.` : ''}` : 'The user added no images: generate from the prompt alone.'} The user's prompt is the text. Pressing Generate was their go: no confirm card.`);
+    lines.push(`→ follow the blockout-render skill's image flow (references/image.md). Each take: canvas take <id> --file <image> when it is saved, or canvas take <id> --fail "<why, in plain words>". Then canvas say --reply ${p.id} "<one line>".`);
+  }
   if (p.video) lines.push(`video (the latest in the chat): ${p.video.source ? `${p.video.source} (the original; the chat's copy is ${p.video.path})` : `${p.video.path} (the chat's copy)`}`);
   if (c.selection?.length) lines.push(`selected: ${c.selection.join(' | ')}`);
   if (c.time != null) lines.push(`${c.shot ? `shot: ${c.shot}, ` : ''}playhead: ${Number(c.time).toFixed(2)}s of ${c.duration}s, view: ${c.view}${c.key ? `, key: ${c.key}` : ''}`);
   if (c.camera) lines.push(`camera: pos=${c.camera.position.map((v) => +v.toFixed(2)).join(',')} target=${c.camera.target.map((v) => +v.toFixed(2)).join(',')} fov=${+c.camera.fov.toFixed(1)}${c.camera.fstop ? ` f/${c.camera.fstop}` : ''}`);
-  lines.push(p.ask ? `→ these answer your question card ${p.ask}. Carry on with what you were doing, then: canvas say --reply ${p.id} "<one line>"`
+  if (!p.image) lines.push(p.ask ? `→ these answer your question card ${p.ask}. Carry on with what you were doing, then: canvas say --reply ${p.id} "<one line>"`
     : `→ do it with canvas commands, then: canvas say --reply ${p.id} "<one line on what changed>"`);
   lines.push('→ then run "canvas wait" again so the next canvas prompt reaches you (until the user says stop).');
   return lines.join('\n');
@@ -812,6 +827,48 @@ const commands = {
       if (r.prompt) { out(flags.json ? r.prompt : formatPrompt(r.prompt)); return; }
     }
   },
+  // image mode: the switch (needs the tab) and the still camera's settings
+  async mode({ pos }) { out(await rpc('mode', { mode: pos[0] || 'image' })); },
+  async image({ flags }) {
+    const change = {};
+    for (const k of ['aspect', 'model', 'size']) if (flags[k] != null && flags[k] !== true) change[k] = String(flags[k]);
+    if (flags.count != null) change.count = num(flags.count);
+    if (flags.grid != null) change.grid = flags.grid === true || flags.grid === 'on';
+    if (Object.keys(change).length) await op({ op: 'image', ...change });
+    const d = (await api('GET', '/api/doc')).doc;
+    const im = { aspect: '16:9', model: 'nano-banana-pro', size: '2K', count: 1, grid: false, ...(d.image || {}) };
+    out(`image mode: ${im.aspect} · ${im.model} · ${im.size} · ${im.count} take${im.count === 1 ? '' : 's'} per Generate · thirds grid ${im.grid ? 'on' : 'off'}${im.camera ? ` · camera pos=${im.camera.position.join(',')} target=${im.camera.target.join(',')} fov=${im.camera.fov}` : ''}`);
+  },
+  // image mode takes (core/takes.js): the images an image model made from the still camera
+  async takes({ flags }) {
+    const r = await api('GET', '/api/takes');
+    if (flags.json) return out(r);
+    out(r.takes.length ? [`takes in ${r.dir}:`, ...r.takes.map(takeLine)].join('\n') : 'no takes yet (image mode: Generate)');
+  },
+  async take({ pos, flags }) {
+    const id = pos[0];
+    if (!id) throw new Error('usage: canvas take <id> --file <image> | --fail "why" | --rm');
+    if (flags.file && flags.file !== true) {
+      const file = path.resolve(String(flags.file));
+      if (!fs.existsSync(file)) throw new Error(`no such file: ${flags.file}`);
+      const q = new URLSearchParams({ id, name: path.basename(file) });
+      for (const k of ['seed', 'width', 'height']) if (flags[k] != null && flags[k] !== true) q.set(k, String(flags[k]));
+      const res = await fetch(`${BASE}/api/take/file?${q}`, { method: 'POST', body: fs.readFileSync(file) }).catch(() => { throw new Error(`canvas server is not running at ${BASE}`); });
+      const r = await res.json();
+      if (!r.ok) throw new Error(r.error);
+      return out(`${id} done: ${r.path}`);
+    }
+    let change;
+    if (flags.fail != null) change = { op: 'update', id, error: flags.fail === true ? 'failed' : String(flags.fail) };
+    else if (flags.rm) change = { op: 'remove', id };
+    else {
+      const t = (await api('GET', '/api/takes')).takes.find((x) => x.id === id);
+      if (!t) throw new Error(`no take "${id}"`);
+      return out(t);
+    }
+    const r = await api('POST', '/api/takes', { ...change, source: 'agent' });
+    out(change.op === 'remove' ? `${id} removed` : `${id}: ${r.result.status}`);
+  },
   async inbox() {
     const r = await api('GET', '/api/prompts');
     out(r.prompts.map((p) => `${p.id} [${p.status}] ${p.text}`).join('\n') || 'no prompts yet');
@@ -996,6 +1053,11 @@ const commands = {
         const review = jobs.find((j) => j.review);
         if (review) {
           out({ decision: 'block', reason: `High detail review still open for canvas prompt ${review.review} (${review.passes} pass${review.passes === 1 ? '' : 'es'} so far). The user is watching its Review card. Carry on: canvas inspect <prefix> → open the PNG → canvas review "what is wrong | …" (or "no problems") → fix → inspect again, until a pass after your last change finds nothing (at least 2 passes). Then canvas say --reply ${review.review} "<what you built>". If you truly cannot finish, canvas review --skip "why" and say so.` });
+          return;
+        }
+        const tk = jobs.find((j) => j.takes);
+        if (tk && jobs.length === 1) {
+          out({ decision: 'block', reason: `Image mode takes still generating: ${tk.takes.join(', ')}. The user is watching them in the dock. Check the job (its status, every 15 to 30 seconds while it runs); when an image is saved run canvas take <id> --file <image>, and if it failed canvas take <id> --fail "<why, in plain words>". Then canvas say --reply <prompt id> "<one line>". Only then end your turn.` });
           return;
         }
         if (jobs.length) {

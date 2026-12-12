@@ -7,7 +7,7 @@
 //   node recipe.mjs list [--root <scene folder>]          built-in recipes and the user's own
 //   node recipe.mjs models [--root <scene folder>]        the render model choices for the card, last pick first
 //   node recipe.mjs slots <workflow.json> [--json]        the slots found in a workflow
-//   node recipe.mjs fill <workflow.json> --out <file> [--video name] [--image name]... [--audio name|none]
+//   node recipe.mjs fill <workflow.json> --out <file> [--video name] [--image name|none]... [--audio name|none]
 //        [--prompt-file file | --prompt text] [--duration s] [--trim s] [--start s] [--ratio 9:16]
 //        [--resolution 720p] [--model name] [--seed n|new] [--prefix path] [--set node.input=value]...
 //   node recipe.mjs folder --root <scene folder> --scene <name> --shot <id>    make a render folder, print it
@@ -257,7 +257,7 @@ export const DEFAULT_RECIPE = 'seedance-2.5-reference';
  *  out. Each is { value: "<recipe>" or "<recipe>:<model>", label, note, recipe, model, file }. */
 export function modelChoices(recipes, settings = {}) {
   const seen = new Set(), builtin = (r) => path.dirname(path.resolve(r.file || '')) === BUILTIN;
-  const all = recipes.filter((r) => !r.name.startsWith('upscale-') && !seen.has(r.name) && seen.add(r.name)).flatMap((r) => {
+  const all = recipes.filter((r) => !r.name.startsWith('upscale-') && !r.name.startsWith('image-') && !seen.has(r.name) && seen.add(r.name)).flatMap((r) => {
     const known = MODEL_CHOICES[r.model];
     if (!known) return [{ value: r.name, label: r.name, note: r.model || 'saved recipe', recipe: r.name, model: null, file: r.file }];
     // a saved recipe on a known node is named after the recipe, so it never looks like the built-in one
@@ -325,7 +325,7 @@ const commands = {
     const set = {};
     for (const kv of flags.set || []) { const eq = String(kv).indexOf('='); if (eq < 1) throw new Error(`--set needs node.input=value, got "${kv}"`); let v = kv.slice(eq + 1); try { v = JSON.parse(v); } catch {} set[kv.slice(0, eq)] = v; }
     const r = fillRecipe(readJson(pos[0]), {
-      video: flags.video, images: flags.image, audio: flags.audio,
+      video: flags.video, images: flags.image?.length === 1 && flags.image[0] === 'none' ? [] : flags.image, audio: flags.audio, // --image none: take every image slot out
       prompt: flags['prompt-file'] ? fs.readFileSync(String(flags['prompt-file']), 'utf8').trim() : flags.prompt,
       duration: numArg(flags.duration, 'duration'), trim: numArg(flags.trim, 'trim'), start: numArg(flags.start, 'start'),
       ratio: flags.ratio, resolution: flags.resolution, model: flags.model, seed: flags.seed === 'new' ? 'new' : numArg(flags.seed, 'seed'), prefix: flags.prefix, set,

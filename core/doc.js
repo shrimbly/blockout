@@ -163,6 +163,33 @@ export const DEFAULT_COLOR = '#d8d4cc';
 // Audio files the timeline can hold (a plain file name inside the scene folder's audio/).
 export const AUDIO_FILE = /^[a-z0-9][a-z0-9._-]*\.(mp3|wav|m4a|aac|ogg|oga|opus|flac|webm)$/i;
 
+// ----- image mode -----
+// The aspect ratios, models and sizes the image mode offers. Models are run by the agent (blockout-render skill).
+export const IMAGE_ASPECTS = ['16:9', '3:2', '4:5', '1:1', '9:16', '21:9'];
+export const IMAGE_MODELS = {
+  'nano-banana-3': { label: 'Nano Banana 3', about: 'Google’s newest, sharpest detail' },
+  'nano-banana-pro': { label: 'Nano Banana Pro', about: 'Holds your layout closely' },
+  'nano-banana-2': { label: 'Nano Banana 2', about: 'Faster, costs less' },
+  'seedream-5.5': { label: 'Seedream 5.5', about: 'Rich, cinematic colour' },
+};
+export const IMAGE_SIZES = ['1K', '2K', '4K'];
+const IMAGE_DEFAULT = { aspect: '16:9', model: 'nano-banana-pro', size: '2K', count: 1, grid: false, camera: null };
+/** The scene's image mode settings, with defaults filled in (doc.image is added the first time it is used).
+ *  The takes themselves are not in the doc (undo must never drop one): see core/takes.js. */
+export function imageOf(doc) {
+  const { takes, ...im } = doc.image || {};
+  return { ...IMAGE_DEFAULT, ...im };
+}
+/** Width and height of an aspect ratio, "16:9" -> [16, 9]. */
+export const aspectOf = (a) => String(a).split(':').map(Number);
+export function normStill(c) {
+  if (!c || typeof c !== 'object') throw new Error('camera must be { position, target, fov, roll?, fstop? }');
+  const out = { position: vec3(c.position, 'camera.position'), target: vec3(c.target, 'camera.target'), fov: Number(c.fov) };
+  if (!(out.fov > 0 && out.fov < 180)) throw new Error('camera.fov must be between 0 and 180');
+  if (c.roll) out.roll = Number(c.roll) || 0;
+  if (c.fstop) out.fstop = Number(c.fstop) || undefined;
+  return out;
+}
 export function createDoc() {
   return {
     version: 1,
@@ -946,6 +973,18 @@ export const OPS = {
     return { id: s.id, order: doc.shots.map((x) => x.id) };
   },
 
+  // ----- image mode: the still camera's settings (its takes are in core/takes.js) -----
+  image(doc, op) {
+    const im = (doc.image = imageOf(doc));
+    if (op.aspect != null) { if (!IMAGE_ASPECTS.includes(op.aspect)) throw new Error(`aspect must be one of ${IMAGE_ASPECTS.join(', ')}`); im.aspect = op.aspect; }
+    if (op.model != null) { if (!IMAGE_MODELS[op.model]) throw new Error(`model must be one of ${Object.keys(IMAGE_MODELS).join(', ')}`); im.model = op.model; }
+    if (op.size != null) { if (!IMAGE_SIZES.includes(op.size)) throw new Error(`size must be one of ${IMAGE_SIZES.join(', ')}`); im.size = op.size; }
+    if (op.count != null) { const n = Math.round(op.count); if (![1, 2, 4].includes(n)) throw new Error('count must be 1, 2 or 4'); im.count = n; }
+    if (op.grid != null) im.grid = !!op.grid;
+    if (op.camera !== undefined) im.camera = op.camera === null ? null : normStill(op.camera);
+    return { image: { aspect: im.aspect, model: im.model, size: im.size, count: im.count } };
+  },
+
   'controls.set'(doc, op) {
     if (!op.key) throw new Error('controls.set needs a key');
     if (op.value === undefined) delete doc.controls[op.key];
@@ -1066,6 +1105,7 @@ export function migrate(input) {
     if (own) { const a = { ...own.timeline.audio }; a.offset = round((a.offset || 0) + (own.timeline.start > 0 ? own.timeline.start : 0)); doc.audio = a; }
   }
   if (!doc.audio?.file) delete doc.audio;
+  if (d.image) doc.image = imageOf(d); else delete doc.image;
   for (const o of d.objects || []) {
     let params = o.params;
     // People made before bodies existed were all stored at h 1.8; let them use their body's usual height.

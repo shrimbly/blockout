@@ -6,6 +6,7 @@ const listeners = new Map();
 export const store = {
   doc: null,
   rev: 0,
+  takes: [],               // image mode's takes (server: <scene folder>/images/takes.json), newest last
   clientId: Math.random().toString(36).slice(2, 10),
   state: {
     time: 0,
@@ -24,6 +25,7 @@ export const store = {
     launch: null,
     exporting: false,
     chat: true,            // chat sidebar open
+    mode: 'video',         // 'video' (the timeline) or 'image' (frame a still and generate images: imagemode.js)
     beside: null,          // a chat video shown beside the shot frame: { url, name, aspect } (beside.js)
   },
 
@@ -60,7 +62,7 @@ export const store = {
 };
 
 // Keep runtime state across the auto-reload that happens when the agent edits app code.
-const SAVE = ['time', 'view', 'selection', 'key', 'gizmo', 'loop', 'playAll'];
+const SAVE = ['time', 'view', 'selection', 'key', 'gizmo', 'loop', 'playAll', 'mode'];
 try {
   const saved = JSON.parse(sessionStorage.getItem('cc-state') || '{}');
   for (const k of SAVE) if (k in saved) store.state[k] = saved[k];

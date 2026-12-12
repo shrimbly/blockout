@@ -7,6 +7,7 @@ import { mountTimeline } from './timeline.js';
 import { mountPrompt } from './prompt.js';
 import { mountBeside } from './beside.js';
 import { mountCompare } from './compare.js';
+import { mountImageMode } from './imagemode.js';
 import { createRenderer } from './render.js';
 import { h, button, segmented, panel, toast, kbd } from './ui/kit.js';
 import { mountSaves } from './saves.js';
@@ -21,13 +22,18 @@ const renderer = createRenderer(viewport);
 const timeline = mountTimeline($('timeline'), { viewport, exporter: renderer });
 const beside = mountBeside($('stage'));
 const compare = mountCompare(document.body);
-viewport.onLayout = (v) => { beside.place(v.besideRect, v.switchAt); compare.place(); };
+let imageMode = null;
+viewport.onLayout = (v) => { beside.place(v.besideRect, v.switchAt); compare.place(); imageMode?.onLayout(); };
 // an upscale and its original: switch between the wipe and the video beside the shot
 // both follow the timeline, so switching keeps the moment and the play state
 beside.onWipe = (f) => { beside.hide(); compare.show({ before: f.compare, after: f }); };
 compare.onBeside = (f) => { compare.hide(); beside.show(f); };
 viewport.layout();
 const prompt = mountPrompt($('prompt'), { viewport, corner: $('corner'), beside, compare });
+// image mode: frame a still and generate images. Its switch sits first in the timeline bar; its prompt is the
+// chat's input on Image, its takes are in the dock under the frame.
+imageMode = mountImageMode({ viewport, beside, compare, chat: prompt });
+$('timeline').querySelector('.tl-bar').prepend(imageMode.barSeg, h('span.cc-divider'));
 // the chat panel's left edge drags it wider or narrower; the top-right menu and the shot frame follow it
 {
   const el = $('prompt'), root = document.documentElement;
@@ -45,7 +51,7 @@ const prompt = mountPrompt($('prompt'), { viewport, corner: $('corner'), beside,
   track();
 }
 audio.attach();
-window.canvas = { store, viewport, renderer, timeline, audio, beside, compare }; // handy in the devtools console
+window.canvas = { store, viewport, renderer, timeline, audio, beside, compare, imageMode }; // handy in the devtools console
 
 // ---------- selection chip (top left) ----------
 const selName = h('span.cc-mono.sel-name');
@@ -89,7 +95,7 @@ const SHORTCUTS = [
   ['Shift D', 'duplicate (⌘D too)'], ['⌫', 'delete object or key'], ['Esc', 'deselect'],
   ['Space', 'play / pause'], ['K', 'key the current view at the playhead'], ['C', 'Free ↔ Shot camera'],
   ['[ ]', 'previous / next shot'], ['Shift [ ]', 'move the shot earlier / later'], ['Shift N', 'next shot (or drag across the + New shot row)'],
-  ['← →', 'step a frame (Shift: 1 s)'], ['Home', 'go to start'], ['/', 'prompt your agent'], ['⌘Z ⇧⌘Z', 'undo / redo'], ['⌘S', 'save / load scenes'],
+  ['← →', 'step a frame (Shift: 1 s)'], ['Home', 'go to start'], ['I', 'image mode ↔ video mode'], ['/', 'prompt your agent'], ['⌘Z ⇧⌘Z', 'undo / redo'], ['⌘S', 'save / load scenes'],
 ];
 const helpPanel = panel({ title: 'Shortcuts', collapsible: false });
 helpPanel.classList.add('help-panel');
@@ -174,6 +180,7 @@ addEventListener('keydown', (e) => {
     f: () => viewport.frame(store.state.selection),
     k: () => timeline.keyFromView(),
     c: () => store.set({ view: store.state.view === 'shot' ? 'free' : 'shot' }),
+    i: () => imageMode.toggle(),
     escape: () => { store.set({ selection: null, key: null }); helpPanel.hidden = true; helpBtn.setActive(false); },
     backspace: () => (store.state.selection ? removeSelected() : timeline.deleteKey()),
     delete: () => (store.state.selection ? removeSelected() : timeline.deleteKey()),
@@ -205,6 +212,11 @@ const RPC = {
     store.set({ selection: id || null }); return { selection: id || null };
   },
   frame: ({ id }) => { viewport.frame(id); return viewport.getPose(); },
+  mode: ({ mode }) => {
+    if (mode && !['video', 'image'].includes(mode)) throw new Error('mode must be "video" or "image"');
+    if (mode) imageMode.setMode(mode);
+    return { mode: mode || store.state.mode };
+  },
   snapshot: (p) => renderer.snapshot(p),
   storyboard: (p) => renderer.storyboard(p),
   inspect: (p) => renderer.inspect(p),
@@ -245,6 +257,7 @@ function connect() {
   on('history', (h) => store.emit('history', h));
   on('reload', () => location.reload());
   on('saves', (s) => store.emit('saves', s));
+  on('takes', (t) => { store.takes = t.takes || []; store.emit('takes', store.takes); });
   on('rpc', async ({ id, method, params }) => {
     let result, error;
     try {

@@ -2,8 +2,8 @@
 // picks them up with `canvas wait` (or the Claude Code Stop hook) and answers with `canvas say`.
 // The panel docks on the right; the sidebar toggle in the top-right menu opens and closes it.
 
-import { h, icon, button } from './ui/kit.js';
-import { describe } from '/core/doc.js';
+import { h, icon, button, segmented } from './ui/kit.js';
+import { describe, IMAGE_MODELS } from '/core/doc.js';
 import { store } from './store.js';
 import { askCard } from './ask.js';
 import { progressCard } from './progress.js';
@@ -148,7 +148,52 @@ export function mountPrompt(root, { viewport, corner, beside, compare }) {
   }
   // A note above the composer when a button elsewhere started a request here (store.emit('compose', { text, hint })).
   const hint = h('div.chat-hint', { hidden: true, role: 'note' });
-  const composer = h('div.chat-composer', {}, hint, cmdMenu, h('div.chat-input-row', {}, h('div.chat-input-col', {}, tray, modeChip, input), attachBtn, send), fileInput);
+  const inputRow = h('div.chat-input-row', {}, h('div.chat-input-col', {}, tray, modeChip, input), attachBtn, send);
+  // In image mode the composer has two kinds: Chat (talk to the agent as usual) and Image (the image prompt,
+  // mounted here by imagemode.js). One chat, one place to type; the switch sits above the input.
+  // the taller image-mode input: a click in its empty space goes to the text
+  inputRow.addEventListener('mousedown', (e) => { if (e.target === inputRow || e.target.classList.contains('chat-input-col')) { e.preventDefault(); input.focus(); } });
+  const kindSeg = segmented({ options: [{ value: 'chat', icon: 'chat', label: 'Chat', title: 'Talk to your agent' }, { value: 'image', icon: 'image', label: 'Image prompt', title: 'Describe the image to generate from the frame' }],
+    value: 'chat', onChange: (v) => setKind(v, { focus: true }) });
+  kindSeg.classList.add('chat-kind');
+  const kindTab = h('span.chat-kind-tab', { 'aria-hidden': 'true' });
+  const kindRow = h('div.chat-kind-row', { hidden: true }, kindTab, kindSeg);
+  const imageSlot = h('div.chat-image-slot', { hidden: true });
+  const composer = h('div.chat-composer', {}, hint, cmdMenu, kindRow, inputRow, fileInput, imageSlot);
+  let kind = 'chat';
+  function setKind(k, { focus = false } = {}) {
+    if (k === 'image' && !imageSlot.firstChild) k = 'chat';
+    const changed = k !== kind;
+    // in image mode the two inputs share one size: the one coming in starts at least as tall as the one going out
+    const was = kind === 'image' ? imageSlot.firstElementChild : inputRow;
+    const h0 = changed && !kindRow.hidden ? was?.offsetHeight || 0 : 0;
+    kind = k; kindSeg.value = k; composer.dataset.kind = k;
+    imageSlot.hidden = k !== 'image';
+    inputRow.hidden = k === 'image';
+    if (k === 'image') { cmdMenu.hidden = true; hint.hidden = true; }
+    const box = k === 'image' ? imageSlot.firstElementChild : inputRow;
+    for (const el of [inputRow, imageSlot.firstElementChild]) if (el && (el !== box || kindRow.hidden)) el.style.minHeight = '';
+    if (box && h0) box.style.minHeight = `${Math.max(h0, parseFloat(box.style.minHeight) || 0)}px`;
+    // the switch: the tab slides over (CSS); the input under it hands its square corner across with the tab,
+    // and its contents slide in from the side the tab came from
+    if (changed && box && !kindRow.hidden && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      const sq = (side) => (side === 'chat' ? ['0px', '12px'] : ['12px', '0px']);
+      const [fl, fr] = sq(k === 'image' ? 'chat' : 'image'), [tl, tr] = sq(k);
+      const ease = 'cubic-bezier(0.2, 0, 0, 1)', dx = k === 'image' ? 6 : -6;
+      box.animate([{ borderTopLeftRadius: fl, borderTopRightRadius: fr }, { borderTopLeftRadius: tl, borderTopRightRadius: tr }], { duration: 300, easing: ease });
+      for (const c of box.children) c.animate([{ opacity: 0, transform: `translateX(${dx}px)` }, { opacity: 1, transform: 'none' }], { duration: 240, delay: 40, easing: ease, fill: 'backwards' });
+    }
+    if (focus) (k === 'image' ? imageSlot.querySelector('textarea') : input)?.focus();
+    store.emit('composer', k);
+  }
+  // the switch shows only in image mode, which opens on the image prompt; leaving it goes back to chat
+  store.on('state', (c) => {
+    if (!c.mode) return;
+    const image = store.state.mode === 'image';
+    kindRow.hidden = !image;
+    setKind(image ? 'image' : 'chat');
+    if (image && !open) setOpen(true, { remember: false });
+  });
 
   // Past chats: "New chat" archives the conversation on the server; this view lists them and reads one back.
   const past = h('div.chat-past', { hidden: true });
@@ -297,6 +342,7 @@ export function mountPrompt(root, { viewport, corner, beside, compare }) {
   // what to add. Nothing is sent until they press send.
   store.on('compose', ({ text = '', hint: note = '' } = {}) => {
     if (!open) setOpen(true);
+    setKind('chat');
     if (view !== 'current') showCurrent();
     if (!input.value.startsWith(text.trim())) input.value = text + input.value;
     hint.textContent = note; hint.hidden = !note;
@@ -355,16 +401,24 @@ export function mountPrompt(root, { viewport, corner, beside, compare }) {
     return h('span.chat-meta.is-stale', {}, 'no reply yet');
   }
 
+  const imageTag = (im) => `${im.count} image${im.count === 1 ? '' : 's'} · ${IMAGE_MODELS[im.model]?.label || im.model} · ${im.size} · ${im.aspect}`;
+
   // One of your messages: its images, its text and (in the open chat) its status.
   function fillPrompt(el, p, st = null) {
     el.title = [p.at ? time(p.at) : '', ctxLine(p.context)].filter(Boolean).join(' · ');
-    const imgs = (p.images || []).map((im) => h('a.chat-img', { href: im.url, target: '_blank', rel: 'noopener', title: 'Open image' }, h('img', { src: im.url, alt: '', loading: 'lazy' })));
+    const n = (p.images || []).length, step = n > 1 ? Math.min(70, Math.round(280 / (n - 1))) : 0;
+    const imgs = (p.images || []).map((im, i) => h('a.chat-img', { href: im.url, target: '_blank', rel: 'noopener', title: 'Open image',
+      style: `--i:${i};--back:${n - 1 - i};--tilt:${n > 1 ? ((i - (n - 1) / 2) * (16 / Math.max(2, Math.min(n, 4) - 1))).toFixed(1) : 0}deg;--z:${n - i}`,
+      onClick: (e) => { if (openImage?.(im.file, e.currentTarget.querySelector('img'), im.name, p.images)) e.preventDefault(); } }, h('img', { src: im.url, alt: '', loading: 'lazy' })));
     const models = (p.models || []).map((m) => modelChip(m.name || m.file));
     el.replaceChildren(
-      ...(imgs.length ? [h('div.chat-imgs', {}, ...imgs)] : []),
+      // a little fan of cards tucked behind the prompt; hover or focus spreads it into a row
+      ...(imgs.length ? [h('div.chat-imgs.chat-fan', { style: `--n:${n};--step:${step}px` }, ...imgs)] : []),
       ...(models.length ? [h('div.chat-models', {}, ...models)] : []),
-      ...(p.text ? [h('div.chat-bubble', {}, p.text)] : []),
-      ...(p.detail === 'high' || st ? [h('div.chat-foot', {}, ...(p.detail === 'high' ? [h('span.chat-detail-tag', {}, icon('sparkle'), 'High detail')] : []), ...(st ? [st] : []))] : []));
+      // an image mode Generate shows just the user's prompt, with what it asked for underneath
+      ...(p.image?.prompt ? [h('div.chat-bubble', {}, p.image.prompt)] : p.text ? [h('div.chat-bubble', {}, p.text)] : []),
+      ...(p.detail === 'high' || p.image || st ? [h('div.chat-foot', {}, ...(p.detail === 'high' ? [h('span.chat-detail-tag', {}, icon('sparkle'), 'High detail')] : []),
+        ...(p.image ? [h('span.chat-detail-tag', {}, icon('image'), imageTag(p.image))] : []), ...(st ? [st] : []))] : []));
     return el;
   }
   const newCard = (m, answered) => askCard(m, { answered, upload: uploadImage, post: (route, body) => store.post(route, body), context, onChange: () => { if (nearEnd()) scrollToEnd(); } });
@@ -407,11 +461,24 @@ export function mountPrompt(root, { viewport, corner, beside, compare }) {
           ...(compare && f.compare?.url ? [compareBtn(f, v)] : []),
           ...(beside ? [besideBtn(f, v)] : [])));
     }
-    return h('a.chat-img', { href: f.url, target: '_blank', rel: 'noopener', title: f.name }, h('img', { src: f.url, alt: f.name, loading: 'lazy' }));
+    return h('a.chat-img', { href: f.url, target: '_blank', rel: 'noopener', title: f.name,
+      // an image mode take sent with a reply opens in the take lightbox, not a new tab
+      onClick: (e) => { if (openImage?.(f.file, e.currentTarget.querySelector('img'), f.name)) e.preventDefault(); } },
+      h('img', { src: f.url, alt: f.name, loading: 'lazy' }));
   }
   const peekText = (m) => m.kind === 'ask' ? `Has a question: ${m.ask?.questions?.[0]?.q || m.text}` : m.text || (m.files?.length ? `Sent ${m.files.length === 1 ? `a ${m.files[0].type === 'video' ? 'video' : 'file'}` : `${m.files.length} files`}` : '');
   // Prompts and replies in the order they happened.
   const merge = (ps = [], ms = []) => [...ps.map((p) => ({ at: p.at, p })), ...ms.map((m) => ({ at: m.at, m }))].sort((a, b) => a.at - b.at);
+
+  // An image request's takes show right under it in the chat (image mode draws the tiles and keeps them live).
+  let takesView = null, openImage = null;
+  function placeTakes(p, el) {
+    if (!takesView || !p.image?.takes?.length || items.has(`${p.id}:takes`)) return;
+    const block = takesView(p.image.takes);
+    items.set(`${p.id}:takes`, block);
+    el.after(block);
+  }
+  const withTakes = (el, p) => { const b = takesView && p.image?.takes?.length ? takesView(p.image.takes) : null; return b ? [el, b] : [el]; };
 
   function renderPrompt(p) {
     // the answers to a question card show in the card, not as a message of yours
@@ -425,6 +492,7 @@ export function mountPrompt(root, { viewport, corner, beside, compare }) {
     }
     el.dataset.status = p.status;
     fillPrompt(el, p, statusEl(p));
+    placeTakes(p, el);
     empty.remove();
     if (stick) scrollToEnd();
   }
@@ -532,7 +600,7 @@ export function mountPrompt(root, { viewport, corner, beside, compare }) {
     if (!chat) { past.replaceChildren(pastBar('Past chats', showList, 'All chats'), h('div.chat-past-note', {}, 'This chat could not be loaded.')); return; }
     const log = h('div.chat-past-log', { role: 'log' },
       h('div.chat-past-date', {}, when(chat.startedAt)),
-      ...merge(chat.prompts, chat.messages.filter((m, i, all) => m.kind !== 'progress' || !all.slice(i + 1).some((n) => n.progress?.id === m.progress?.id))).filter((x) => !(x.p?.ask && chat.messages.some((m) => m.ask?.id === x.p.ask))).map((x) => x.p ? fillPrompt(h('div.chat-msg.chat-msg--user'), x.p) : agentEl(x.m, chat.prompts.find((p) => p.ask && p.ask === x.m.ask?.id))));
+      ...merge(chat.prompts, chat.messages.filter((m, i, all) => m.kind !== 'progress' || !all.slice(i + 1).some((n) => n.progress?.id === m.progress?.id))).filter((x) => !(x.p?.ask && chat.messages.some((m) => m.ask?.id === x.p.ask))).map((x) => x.p ? withTakes(fillPrompt(h('div.chat-msg.chat-msg--user'), x.p), x.p) : [agentEl(x.m, chat.prompts.find((p) => p.ask && p.ask === x.m.ask?.id))]).flat());
     past.replaceChildren(pastBar(chat.title, showList, 'All chats'), log);
     past.scrollTop = 0;
   }
@@ -589,5 +657,12 @@ export function mountPrompt(root, { viewport, corner, beside, compare }) {
   refresh();
   setOpen(open);
 
-  return { focus: () => { if (!open) setOpen(true); input.focus(); }, input, setOpen, toggleBtn };
+  return { focus: () => { if (!open) setOpen(true); (kind === 'image' ? imageSlot.querySelector('textarea') : input).focus(); }, input, setOpen, toggleBtn,
+    /** image mode's prompt: shown in place of the chat input while the composer is on Image */
+    setImageComposer: (el) => { imageSlot.replaceChildren(el); if (store.state.mode === 'image') setKind('image'); },
+    showImage: () => { if (!open) setOpen(true); setKind('image', { focus: true }); },
+    /** image mode draws each image request's takes: (ids) => element; requests already in the chat get theirs now */
+    setImageOpen: (fn) => { openImage = fn; },
+    setTakesView: (fn) => { takesView = fn; for (const p of prompts.values()) { const el = items.get(p.id); if (el?.isConnected) placeTakes(p, el); } },
+    get kind() { return kind; } };
 }

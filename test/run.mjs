@@ -5,7 +5,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { createDoc, applyOps, migrate, PRIMITIVES, shotList, shotTimeline, PERSON_POSES, PERSON_JOINTS, objectHeight, parseJoints, describe } from '../core/doc.js';
+import { imageOf, createDoc, applyOps, migrate, PRIMITIVES, shotList, shotTimeline, PERSON_POSES, PERSON_JOINTS, objectHeight, parseJoints, describe } from '../core/doc.js';
+import { applyTake, nextTakeId, takeLine } from '../core/takes.js';
 import { shotBrief, briefText, describeMove, ratioOf, timelineBrief, timelineText } from '../core/brief.js';
 import { findSlots, fillRecipe, listRecipes, modelChoices, BUILTIN } from '../skills/blockout-render/scripts/recipe.mjs';
 import { bezier, sampleCamera, sampleObject, resolveEase, EASES, remapTime, fovToLens, lensToFov, isCut, sweep, splitEase, removeEasePoint, easeName, easeSegments, shudderOffset, lerpFstop } from '../core/curves.js';
@@ -873,7 +874,21 @@ test('render recipes: slots are found by node type, a fill never touches the rec
   assert.throws(() => findSlots({ nodes: [], links: [] }), /Export \(API\)/);
   assert.throws(() => fillRecipe({ a: { class_type: 'SaveVideo', inputs: { filename_prefix: 'x' } } }, { video: 'v.mp4' }), /no video slot/);
   assert.deepEqual(listRecipes(BUILTIN).map((x) => [x.name, x.images, !!x.notes]),
-    [['happywan-reference', 2, true], ['seedance-2.5-reference', 2, true], ['upscale-seedvr2-7b', 0, true], ['upscale-seedvr2-core', 0, true]]);
+    [['happywan-reference', 2, true], ['image-nano-banana-3', 1, true], ['image-nano-banana-pro', 1, true], ['seedance-2.5-reference', 2, true], ['upscale-seedvr2-7b', 0, true], ['upscale-seedvr2-core', 0, true]]);
+  // image mode's recipe: the frame, the prompt, aspect, size and seed are all slots fill can set
+  const still = fillRecipe(JSON.parse(fs.readFileSync(path.join(BUILTIN, 'image-nano-banana-pro.json'), 'utf8')),
+    { images: ['frame.png'], prompt: 'A finished photo', ratio: '4:5', resolution: '4K', seed: 7 });
+  assert.deepEqual([still.workflow['1'].inputs.image, still.workflow['2'].inputs.prompt, still.workflow['2'].inputs.aspect_ratio, still.workflow['2'].inputs.resolution, still.workflow['2'].inputs.seed, still.warnings],
+    ['frame.png', 'A finished photo', '4:5', '4K', 7, []]);
+  // Nano Banana 3 (GeminiNanoBanana3): numbered image slots and a dotted ratio; references get their own slots
+  const nb3 = fillRecipe(JSON.parse(fs.readFileSync(path.join(BUILTIN, 'image-nano-banana-3.json'), 'utf8')),
+    { images: ['frame.png', 'face.png'], prompt: 'A finished photo', ratio: '4:5', resolution: '4K', seed: 7 });
+  const n2 = nb3.workflow['2'].inputs;
+  assert.deepEqual([nb3.workflow['1'].inputs.image, n2.prompt, n2['resolution.aspect_ratio'], n2.resolution, n2.seed, !!n2['images.image_2'], nb3.warnings],
+    ['frame.png', 'A finished photo', '4:5', '4K', 7, true, []]);
+  // a prompt-only request (--image none): the image node and its link to the model come out, no placeholder left
+  const bare = fillRecipe(JSON.parse(fs.readFileSync(path.join(BUILTIN, 'image-nano-banana-pro.json'), 'utf8')), { images: [], prompt: 'A cat', seed: 1 });
+  assert.ok(!bare.workflow['1'] && !JSON.stringify(bare.workflow).includes('REPLACE'));
   // the upscale recipes (/upscale): the video, the model and the save are found, and fill sets the model and size by hand
   for (const name of ['upscale-seedvr2-7b', 'upscale-seedvr2-core']) {
     const up = findSlots(JSON.parse(fs.readFileSync(path.join(BUILTIN, `${name}.json`), 'utf8')));
@@ -910,7 +925,7 @@ test('render models: HappyWan is a recipe beside Seedance, picked on the card wi
   const ex = fs.readFileSync(listRecipes(BUILTIN).find((x) => x.name === 'happywan-reference').example, 'utf8');
   assert.ok(ex.length > 4500 && /@Video1/.test(ex) && !/@(video|image|audio)_\d/.test(ex));
 
-  // the card's choices: Seedance first by default, the last pick first after a render, no upscale recipes
+  // the card's choices: Seedance first by default, the last pick first after a render, no upscale or image recipes
   const all = listRecipes(BUILTIN);
   assert.deepEqual(modelChoices(all).map((c) => c.value), ['seedance-2.5-reference', 'happywan-reference:happywan', 'happywan-reference:happywan-prime']);
   assert.deepEqual(modelChoices(all, { recipe: 'happywan-reference', model: 'happywan-prime' }).map((c) => c.label), ['HappyWan Prime', 'Seedance 2.5', 'HappyWan']);
@@ -922,14 +937,152 @@ test('render models: HappyWan is a recipe beside Seedance, picked on the card wi
   assert.equal(modelChoices([...many, ...all]).length, 8);
 });
 
+test('image mode: the image op keeps the still settings, and takes live outside the doc', () => {
+  const doc = createDoc();
+  assert.equal(doc.image, undefined); // added the first time it is used
+  assert.deepEqual(imageOf(doc), { aspect: '16:9', model: 'nano-banana-pro', size: '2K', count: 1, grid: false, camera: null });
+  const cam = { position: [1, 2, 3], target: [0, 1, 0], fov: 40, roll: 5, fstop: 2.8 };
+  let { doc: d } = applyOps(doc, { op: 'image', aspect: '4:5', model: 'nano-banana-2', size: '4K', count: 4, grid: true, camera: cam });
+  assert.deepEqual(imageOf(d), { aspect: '4:5', model: 'nano-banana-2', size: '4K', count: 4, grid: true, camera: cam });
+  assert.deepEqual(migrate(JSON.parse(JSON.stringify(d))).image, d.image); // survives a save and load
+  d = applyOps(d, { op: 'image', camera: null }).doc;
+  assert.equal(imageOf(d).camera, null);
+  assert.throws(() => applyOps(d, { op: 'image', aspect: '2.39:1' }), /aspect must be one of/);
+  assert.throws(() => applyOps(d, { op: 'image', count: 3 }), /count/);
+  assert.throws(() => applyOps(d, { op: 'image', model: 'dall-e' }), /model must be one of/);
+  assert.throws(() => applyOps(d, { op: 'image', camera: { position: [0, 0, 0] } }), /target|fov/);
+  // takes: add, fill, fail, keep, remove; the list given is never changed
+  let takes = [];
+  let r = applyTake(takes, { op: 'add', prompt: ' golden hour ', aspect: '4:5', frame: 'frame-1.png', refs: ['a.png'], camera: cam });
+  assert.deepEqual([takes.length, r.result.id, r.takes[0].status, r.takes[0].prompt, r.takes[0].aspect, r.takes[0].model], [0, 'take-1', 'pending', 'golden hour', '4:5', 'nano-banana-pro']);
+  takes = r.takes;
+  takes = applyTake(takes, { op: 'add', prompt: 'b' }).takes;
+  assert.equal(nextTakeId(takes), 'take-3');
+  takes = applyTake(takes, { op: 'update', id: 'take-1', file: 'take-1-abc.png', seed: 9, width: 1600, height: 2000 }).takes;
+  takes = applyTake(takes, { op: 'update', id: 'take-2', error: 'content filtered' }).takes;
+  assert.deepEqual(takes.map((t) => [t.id, t.status, t.file || t.error]), [['take-1', 'done', 'take-1-abc.png'], ['take-2', 'failed', 'content filtered']]);
+  assert.match(takeLine(takes[0]), /^take-1  take-1-abc\.png  Nano Banana Pro · 2K · 4:5  "golden hour"/);
+  assert.throws(() => applyTake(takes, { op: 'update', id: 'take-1', file: '../../etc/passwd' }), /png, jpg or webp/);
+  assert.throws(() => applyTake(takes, { op: 'add', prompt: '' }), /needs a prompt/);
+  assert.throws(() => applyTake(takes, { op: 'remove', id: 'take-9' }), /no take "take-9"/);
+  takes = applyTake(takes, { op: 'remove', id: 'take-1' }).takes;
+  assert.deepEqual(takes.map((t) => t.id), ['take-2']);
+  assert.equal(nextTakeId(takes), 'take-3');
+  // a deleted take's id is never given out again, even the latest one: `last` remembers it
+  const gone = applyTake(takes, { op: 'remove', id: 'take-2' }, {}, 2);
+  assert.deepEqual([gone.takes.length, gone.last, applyTake(gone.takes, { op: 'add', prompt: 'c' }, {}, gone.last).result.id], [0, 2, 'take-3']);
+  assert.throws(() => applyTake(gone.takes, { op: 'add', prompt: 'c', id: 'take-2' }, {}, gone.last), /was used before/); // not by an explicit id either
+  // explicit ids are take-N above every number given out: no name or low number can be reused after a delete
+  assert.throws(() => applyTake(gone.takes, { op: 'add', prompt: 'c', id: 'custom' }, {}, gone.last), /bad take id/);
+  assert.throws(() => applyTake(gone.takes, { op: 'add', prompt: 'c', id: 'take-0' }, {}, gone.last), /bad take id/);
+  assert.throws(() => applyTake(gone.takes, { op: 'add', prompt: 'c', id: 'take-1' }, {}, gone.last), /was used before/);
+  assert.equal(applyTake(gone.takes, { op: 'add', prompt: 'c', id: 'take-3' }, {}, gone.last).last, 3);
+  assert.throws(() => applyTake(gone.takes, { op: 'add', prompt: 'c', id: 'take-999999' }, {}, gone.last), /skips ahead: the next take is take-3/); // can't jump to the limit
+  assert.throws(() => applyTake(gone.takes, { op: 'add', prompt: 'c', id: 'take-9007199254740992' }, {}, gone.last), /bad take id/); // a number that would stall the counter
+  // a late failure can't turn a done take back: only a new file replaces its image
+  let done = applyTake([], { op: 'add', prompt: 'd' }).takes;
+  done = applyTake(done, { op: 'update', id: 'take-1', file: 'take-1-a.png' }).takes;
+  done = applyTake(done, { op: 'update', id: 'take-1', error: 'The request may not have reached your agent', seen: true }).takes;
+  assert.deepEqual([done[0].status, done[0].file, done[0].error, done[0].seen], ['done', 'take-1-a.png', undefined, true]);
+  assert.equal(applyTake(done, { op: 'update', id: 'take-1', status: 'pending' }).takes[0].status, 'done');
+  assert.equal(applyTake(done, { op: 'update', id: 'take-1', file: 'take-1-b.png' }).takes[0].file, 'take-1-b.png');
+  // Capture: the frame saved as is, done at once, no prompt or request
+  const cap = applyTake([], { op: 'add', capture: true, file: 'capture-1.png', aspect: '4:5', width: 1638, height: 2048, request: 'x' });
+  assert.deepEqual([cap.result.id, cap.takes[0].status, cap.takes[0].capture, cap.takes[0].file, cap.takes[0].request, cap.takes[0].width], ['take-1', 'done', true, 'capture-1.png', undefined, 1638]);
+  assert.match(takeLine(cap.takes[0]), /^take-1  capture-1\.png  capture · 4:5 · 1638 × 2048/);
+  assert.throws(() => applyTake([], { op: 'add', capture: true }), /needs its file/);
+  // a lost send: the "unsent" failure is ignored once the request reached the take, and undone if it arrives after
+  const UNSENT = { op: 'update', id: 'take-1', error: 'may not have reached', unsent: true };
+  let sent = applyTake(applyTake([], { op: 'add', prompt: 'e' }).takes, { op: 'update', id: 'take-1', request: 'p1' }).takes;
+  assert.equal(applyTake(sent, UNSENT).takes[0].status, 'pending');
+  let late = applyTake(applyTake([], { op: 'add', prompt: 'e' }).takes, UNSENT).takes;
+  assert.deepEqual([late[0].status, late[0].unsent], ['failed', true]);
+  late = applyTake(late, { op: 'update', id: 'take-1', request: 'p1' }).takes;
+  assert.deepEqual([late[0].status, late[0].error, late[0].unsent], ['pending', undefined, undefined]);
+  // an agent's failure after an unsent one stays failed when the delayed request arrives
+  let both = applyTake(applyTake(applyTake([], { op: 'add', prompt: 'e' }).takes, UNSENT).takes, { op: 'update', id: 'take-1', error: 'filtered' }).takes;
+  assert.deepEqual(applyTake(both, { op: 'update', id: 'take-1', request: 'p1' }).takes.map((t) => [t.status, t.error]), [['failed', 'filtered']]);
+  // an ordinary failure from the agent is not undone by a request
+  let real = applyTake(applyTake([], { op: 'add', prompt: 'e' }).takes, { op: 'update', id: 'take-1', error: 'filtered' }).takes;
+  assert.equal(applyTake(real, { op: 'update', id: 'take-1', request: 'p2' }).takes[0].status, 'failed');
+});
+
+test('image mode over HTTP: Generate opens takes, the agent fills them, and pending takes hold the session', async () => {
+  const os = await import('node:os');
+  const { spawn, execFileSync } = await import('node:child_process');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'canvas-image-'));
+  const port = 5389;
+  const base = `http://127.0.0.1:${port}`;
+  const start = async () => {
+    const p = spawn(process.execPath, [path.join(ROOT, 'bin/canvas.mjs'), 'serve', '--scene', path.join(dir, 'scene.json'), '--port', String(port)], { stdio: 'ignore' });
+    for (let i = 0; i < 50; i++) { try { await fetch(`${base}/api/status`); break; } catch { await new Promise((r) => setTimeout(r, 100)); } }
+    return p;
+  };
+  let srv = await start();
+  const cli = (...args) => execFileSync(process.execPath, [path.join(ROOT, 'bin/canvas.mjs'), ...args], { env: { ...process.env, CANVAS_PORT: String(port) }, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+  const post = async (url, body) => (await fetch(base + url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })).json();
+  // a 1×1 png
+  const png = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+  try {
+    assert.match(cli('image', '--aspect', '9:16', '--count', '2'), /9:16/);
+    assert.equal(JSON.parse(fs.readFileSync(path.join(dir, 'scene.json'), 'utf8')).image.aspect, '9:16');
+    const frame = await post('/api/image/file', { data: png, name: 'frame' });
+    assert.ok(frame.ok && /^frame-[0-9a-f]{8}\.png$/.test(frame.file) && fs.existsSync(path.join(dir, 'images', frame.file)));
+    const ids = [];
+    for (let i = 0; i < 2; i++) ids.push((await post('/api/takes', { op: 'add', prompt: 'a red coat', aspect: '9:16', frame: frame.file, source: 'ui' })).result.id);
+    assert.deepEqual(ids, ['take-1', 'take-2']);
+    // a request that names a frame outside images/ is refused
+    assert.equal((await post('/api/prompt', { text: 'x', image: { takes: ['take-99'], frame: '../scene.json' } })).ok, false); // no known takes
+    const sent = await post('/api/prompt', { text: 'Generate images from this frame with ComfyUI (blockout-render skill, image mode). a red coat',
+      image: { takes: ids, frame: frame.file, prompt: 'a red coat', model: 'nano-banana-pro', size: '2K', aspect: '9:16' } });
+    assert.ok(sent.ok);
+    const got = cli('wait', '--timeout', '1');
+    assert.match(got, /image request from image mode: 2 takes \(take-1, take-2\), model nano-banana-pro, 2K, aspect 9:16/);
+    assert.match(got, new RegExp(`images attached.*${frame.file}`));
+    assert.equal((await (await fetch(`${base}/api/status`)).json()).jobs, 1); // the open takes are a running job
+    const out = path.join(dir, 'made.png');
+    fs.writeFileSync(out, Buffer.from(png.split(',')[1], 'base64'));
+    assert.match(cli('take', 'take-1', '--file', out, '--seed', '5'), /take-1 done/);
+    assert.match(cli('take', 'take-2', '--fail', 'blocked'), /failed/);
+    const { takes } = await (await fetch(`${base}/api/takes`)).json();
+    assert.deepEqual(takes.map((t) => [t.status, t.request === sent.prompt.id]), [['done', true], ['failed', true]]);
+    assert.ok(fs.existsSync(path.join(dir, 'images', takes[0].file)) && takes[0].seed === 5);
+    assert.equal((await (await fetch(`${base}/api/status`)).json()).jobs, 0);
+    assert.equal((await fetch(`${base}/images/${takes[0].file}`)).status, 200);
+    // undo never touches takes
+    await post('/api/undo', {});
+    assert.equal((await (await fetch(`${base}/api/takes`)).json()).takes.length, 2);
+    assert.equal(JSON.parse(fs.readFileSync(path.join(dir, 'images', 'takes.json'), 'utf8')).last, 2);
+    // an existing take's id is refused when given explicitly
+    assert.equal((await post('/api/takes', { op: 'add', prompt: 'x', id: 'take-1', source: 'ui' })).ok, false);
+    assert.match(cli('takes'), /take-1  /);
+    // a done take stays done when a late failure arrives
+    assert.equal((await post('/api/takes', { op: 'update', id: 'take-1', error: 'late', source: 'ui' })).ok, true);
+    assert.equal((await (await fetch(`${base}/api/takes`)).json()).takes[0].status, 'done');
+    cli('take', 'take-2', '--rm');
+    assert.deepEqual(JSON.parse(cli('takes', '--json')).takes.map((t) => t.id), ['take-1']);
+    // after the delete, its id (or any made-up one) can't be given to a new take
+    for (const id of ['take-2', 'custom', 'take-0']) assert.equal((await post('/api/takes', { op: 'add', prompt: 'x', id, source: 'ui' })).ok, false, id);
+    // and not after a restart either: the counter is read back from takes.json
+    srv.kill(); await new Promise((r) => srv.once('exit', r));
+    srv = await start();
+    assert.equal((await post('/api/takes', { op: 'add', prompt: 'x', id: 'take-2', source: 'ui' })).ok, false);
+    assert.equal((await post('/api/takes', { op: 'add', prompt: 'after restart', source: 'ui' })).result.id, 'take-3');
+  } finally { srv.kill(); }
+});
+
 test('say --attach: a reply carries a video, served with byte ranges so it can be played and seeked', async () => {
   const os = await import('node:os');
   const { spawn, execFileSync } = await import('node:child_process');
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'canvas-attach-'));
   const port = 5392;
-  const srv = spawn(process.execPath, [path.join(ROOT, 'bin/canvas.mjs'), 'serve', '--scene', path.join(dir, 'scene.json'), '--port', String(port)], { stdio: 'ignore' });
   const base = `http://127.0.0.1:${port}`;
-  for (let i = 0; i < 50; i++) { try { await fetch(`${base}/api/status`); break; } catch { await new Promise((r) => setTimeout(r, 100)); } }
+  const start = async () => {
+    const p = spawn(process.execPath, [path.join(ROOT, 'bin/canvas.mjs'), 'serve', '--scene', path.join(dir, 'scene.json'), '--port', String(port)], { stdio: 'ignore' });
+    for (let i = 0; i < 50; i++) { try { await fetch(`${base}/api/status`); break; } catch { await new Promise((r) => setTimeout(r, 100)); } }
+    return p;
+  };
+  let srv = await start();
   const cli = (...args) => execFileSync(process.execPath, [path.join(ROOT, 'bin/canvas.mjs'), ...args], { env: { ...process.env, CANVAS_PORT: String(port) }, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
   try {
     const video = path.join(dir, 'my render.mp4');
@@ -1157,9 +1310,13 @@ test('canvas import uploads a GLB to models/, adds a model and --fit sets the sh
   const { spawn, execFileSync } = await import('node:child_process');
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'canvas-model-'));
   const port = 5394;
-  const srv = spawn(process.execPath, [path.join(ROOT, 'bin/canvas.mjs'), 'serve', '--scene', path.join(dir, 'scene.json'), '--port', String(port)], { stdio: 'ignore' });
   const base = `http://127.0.0.1:${port}`;
-  for (let i = 0; i < 50; i++) { try { await fetch(`${base}/api/status`); break; } catch { await new Promise((r) => setTimeout(r, 100)); } }
+  const start = async () => {
+    const p = spawn(process.execPath, [path.join(ROOT, 'bin/canvas.mjs'), 'serve', '--scene', path.join(dir, 'scene.json'), '--port', String(port)], { stdio: 'ignore' });
+    for (let i = 0; i < 50; i++) { try { await fetch(`${base}/api/status`); break; } catch { await new Promise((r) => setTimeout(r, 100)); } }
+    return p;
+  };
+  let srv = await start();
   const cli = (...args) => execFileSync(process.execPath, [path.join(ROOT, 'bin/canvas.mjs'), ...args], { env: { ...process.env, CANVAS_PORT: String(port) }, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
   try {
     const file = path.join(dir, 'My Dance.glb');
@@ -1192,9 +1349,13 @@ test('save-rm deletes a save: it leaves the list, its file and thumbnail move to
   const { spawn, execFileSync } = await import('node:child_process');
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'canvas-saverm-'));
   const port = 5393;
-  const srv = spawn(process.execPath, [path.join(ROOT, 'bin/canvas.mjs'), 'serve', '--scene', path.join(dir, 'scene.json'), '--port', String(port)], { stdio: 'ignore' });
   const base = `http://127.0.0.1:${port}`;
-  for (let i = 0; i < 50; i++) { try { await fetch(`${base}/api/status`); break; } catch { await new Promise((r) => setTimeout(r, 100)); } }
+  const start = async () => {
+    const p = spawn(process.execPath, [path.join(ROOT, 'bin/canvas.mjs'), 'serve', '--scene', path.join(dir, 'scene.json'), '--port', String(port)], { stdio: 'ignore' });
+    for (let i = 0; i < 50; i++) { try { await fetch(`${base}/api/status`); break; } catch { await new Promise((r) => setTimeout(r, 100)); } }
+    return p;
+  };
+  let srv = await start();
   const cli = (...args) => execFileSync(process.execPath, [path.join(ROOT, 'bin/canvas.mjs'), ...args], { env: { ...process.env, CANVAS_PORT: String(port) }, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
   try {
     cli('save', 'keep');
@@ -1215,9 +1376,13 @@ test('high detail: a Review card per prompt, and the final reply waits for writt
   const os = await import('node:os');
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'canvas-detail-'));
   const port = 5394;
-  const srv = spawn(process.execPath, [path.join(ROOT, 'bin/canvas.mjs'), 'serve', '--scene', path.join(dir, 'scene.json'), '--port', String(port)], { stdio: 'ignore' });
   const base = `http://127.0.0.1:${port}`;
-  for (let i = 0; i < 50; i++) { try { await fetch(`${base}/api/status`); break; } catch { await new Promise((r) => setTimeout(r, 100)); } }
+  const start = async () => {
+    const p = spawn(process.execPath, [path.join(ROOT, 'bin/canvas.mjs'), 'serve', '--scene', path.join(dir, 'scene.json'), '--port', String(port)], { stdio: 'ignore' });
+    for (let i = 0; i < 50; i++) { try { await fetch(`${base}/api/status`); break; } catch { await new Promise((r) => setTimeout(r, 100)); } }
+    return p;
+  };
+  let srv = await start();
   // async, so the fake tab below can answer the CLI's render calls meanwhile
   const cli = (...args) => new Promise((resolve, reject) => execFile(process.execPath, [path.join(ROOT, 'bin/canvas.mjs'), ...args], { env: { ...process.env, CANVAS_PORT: String(port) }, encoding: 'utf8' },
     (err, stdout, stderr) => (err ? reject(Object.assign(new Error(stderr || err.message), { stdout })) : resolve(stdout))));

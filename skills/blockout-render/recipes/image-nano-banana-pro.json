@@ -1,0 +1,13 @@
+{
+  "1": { "class_type": "LoadImage", "_meta": { "title": "Blockout frame @image_1" }, "inputs": { "image": "REPLACE-blockout-frame.png" } },
+  "2": { "class_type": "GeminiImage2Node", "_meta": { "title": "Nano Banana Pro @model" }, "inputs": {
+    "prompt": "[PROMPT]",
+    "model": "gemini-3-pro-image-preview",
+    "seed": 42,
+    "aspect_ratio": "16:9",
+    "resolution": "2K",
+    "response_modalities": "IMAGE",
+    "images": ["1", 0]
+  } },
+  "3": { "class_type": "SaveImage", "_meta": { "title": "Save @save" }, "inputs": { "images": ["2", 0], "filename_prefix": "blockout/still" } }
+}

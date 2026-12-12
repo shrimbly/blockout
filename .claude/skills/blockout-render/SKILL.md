@@ -1,6 +1,6 @@
 ---
 name: blockout-render
-description: Turn a Blockout export (the whole timeline, every shot, as one reference video) into a finished video by running a ComfyUI reference-to-video workflow (Seedance 2.5, HappyWan / Wan 4.0, or any saved "recipe") on Comfy Cloud or the user's local ComfyUI. Use only when the user asks to render, generate or "run through Comfy / Seedance / HappyWan" a Blockout timeline or shot, asks for another take of a render, asks to upscale a render or the latest chat video (/upscale, SeedVR2), or asks to save or adapt a ComfyUI workflow for Blockout. Not for building the scene or camera (that is the blockout skill), and not for general ComfyUI work.
+description: Turn a Blockout export (the whole timeline, every shot, as one reference video) into a finished video by running a ComfyUI reference-to-video workflow (Seedance 2.5, HappyWan / Wan 4.0, or any saved "recipe") on Comfy Cloud or the user's local ComfyUI. Use only when the user asks to render, generate or "run through Comfy / Seedance / HappyWan" a Blockout timeline or shot, asks for another take of a render, asks to upscale a render or the latest chat video (/upscale, SeedVR2), sends an image mode Generate ("Generate images with ComfyUI…": still images with Nano Banana Pro or another image model), or asks to save or adapt a ComfyUI workflow for Blockout. Not for building the scene or camera (that is the blockout skill), and not for general ComfyUI work.
 ---
 
 # Blockout render
@@ -38,6 +38,13 @@ workflow JSON and never talks to ComfyUI.
 A request that starts "Upscale the latest video in the chat" (the `/upscale` command), or any request to
 upscale a render, follows **references/upscale.md** instead of the flow below. That flow uses the built-in
 `upscale-seedvr2-7b` recipe (SeedVR 7B Sharp or SeedVR 7B, node pack, on the cloud) or `upscale-seedvr2-core` (core nodes, any SeedVR model; every local run): the user picks the model on the confirm card. The rules above still apply.
+
+## Image mode
+
+A request that starts "Generate images with ComfyUI (blockout-render skill, image mode)"
+comes from Blockout's image mode: the user pressed Generate in the image prompt. It follows
+**references/image.md**, not the flow below: pressing Generate was the go (no confirm card, no prompt
+review), it uses the `image-…` recipes, and every take ends with `canvas take <id> --file` or `--fail`.
 
 ## Flow
 
@@ -103,7 +110,7 @@ last pick first: Seedance 2.5 (`seedance-2.5-reference`), HappyWan and HappyWan 
 with `--model happywan` or `--model happywan-prime`), and the user's own recipes. Each recipe has its own
 example prompt and reference tags (`@video_1` for Seedance, `@Video1` for HappyWan): write the prompt for
 the recipe that was picked, and if the user switches model, adapt it again from that recipe's example (the
-`upscale-…` recipes are only for upscaling). Read the recipe's `.md` notes if it has them. How slots are found, how to save a
+`upscale-…` recipes are only for upscaling, the `image-…` ones only for image mode). Read the recipe's `.md` notes if it has them. How slots are found, how to save a
 new recipe and what to do when a graph does not fit: references/recipes.md.
 
 Write the prompt to `<render folder>/prompt.txt`: read the recipe's example prompt in full
