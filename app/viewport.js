@@ -725,11 +725,19 @@ export class Viewport {
     while (this.loading.size) await Promise.allSettled([...this.loading]);
   }
 
+  /** Every mesh a click or a drop can land on. A skinned mesh keeps the bounds of the pose it had when they
+   *  were first worked out, and a ray that misses them skips the mesh: once a walk cycle has carried a model
+   *  away from that pose, a click on it went through to whatever was behind. So refresh them for the pose
+   *  it is in now (only on a click or a drop, so the cost doesn't matter). */
   _pickables() {
     const out = [];
     for (const m of this.meshes.values()) {
       out.push(m.mesh);
-      m.model?.traverse((c) => { if (c.isMesh) out.push(c); });
+      m.model?.traverse((c) => {
+        if (!c.isMesh) return;
+        if (c.isSkinnedMesh) c.computeBoundingSphere();
+        out.push(c);
+      });
     }
     return out;
   }

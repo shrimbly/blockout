@@ -1248,6 +1248,32 @@ try {
   ok(crate && crate.name === 'crate-box' && crate.position.join() === '6,0,-4' && crate.params.h === 1, `a .glb dropped on the canvas is added at the camera's focus, on the ground (${crate && crate.position})`);
   ok(await page.evaluate(() => window.canvas.store.state.selection) === crate?.id, 'and selected');
   await page.evaluate(() => window.canvas.store.set({ selection: null }));
+  // a click on an animated (skinned) model aims at the model where it is now, not past it: its bounds
+  // follow the pose instead of staying where they were first worked out
+  const skinPick = await page.evaluate(async () => {
+    const THREE = await import('three');
+    const v = window.canvas.viewport, m = v.meshes.get(window.canvas.store.doc.objects.find((o) => o.type === 'model').id);
+    const geo = new THREE.BoxGeometry(1, 1, 1).translate(0, 0.5, 0);
+    const n = geo.attributes.position.count;
+    geo.setAttribute('skinIndex', new THREE.Uint16BufferAttribute(new Array(n * 4).fill(0), 4));
+    geo.setAttribute('skinWeight', new THREE.Float32BufferAttribute(Array.from({ length: n * 4 }, (_, i) => (i % 4 ? 0 : 1)), 4));
+    const bone = new THREE.Bone();
+    const skinned = new THREE.SkinnedMesh(geo, new THREE.MeshStandardMaterial());
+    skinned.add(bone); skinned.bind(new THREE.Skeleton([bone]));
+    skinned.userData.id = m.mesh.userData.id;
+    m.model.add(skinned);
+    v.scene.updateMatrixWorld(true);
+    v._pickables(); new THREE.Raycaster(new THREE.Vector3(6, 0.5, 5), new THREE.Vector3(0, 0, -1)).intersectObject(skinned); // bounds worked out at the rest pose
+    bone.position.x = 4; // the "walk" carries it 4 m to the side
+    v.freeOrbit.target.set(10, 0.5, -4); v.activeCam.position.set(10, 1, 4); v.freeOrbit.update();
+    v.scene.updateMatrixWorld(true);
+    const r = v.canvas.getBoundingClientRect(), p = new THREE.Vector3(10, 0.5, -4).project(v.activeCam);
+    return { x: r.left + ((p.x + 1) / 2) * r.width, y: r.top + ((1 - p.y) / 2) * r.height };
+  });
+  await page.mouse.click(skinPick.x, skinPick.y);
+  await page.waitForTimeout(400);
+  const skinAim = await page.evaluate(() => window.canvas.viewport.freeOrbit.target.toArray());
+  ok(Math.abs(skinAim[0] - 10) < 0.3 && Math.abs(skinAim[2] + 3.5) < 0.3, `a click on a walked-away skinned model aims at it, not behind it (${skinAim.map((x) => x.toFixed(2))})`);
   await page.evaluate(() => { const v = window.canvas.viewport; v.freeOrbit.target.set(0, 1, 0); v.freeOrbit.update(); });
   if (await page.evaluate(() => document.querySelector('.chat').hidden)) await page.click('.chat-toggle');
   await dropGlb('.chat', 'Chair.glb');
