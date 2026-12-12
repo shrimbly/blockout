@@ -83,7 +83,8 @@ timeline, length, fps and audio; camera, timeline and render commands work on th
                 snapshot, storyboard, export and brief: work on that shot without switching to it
 
 Camera timeline
-  canvas key --t 2 --pos x,y,z --target x,y,z [--fov 40 | --lens 35] [--roll 0] [--ease name|x1,y1,x2,y2]
+  canvas key --t 2 --pos x,y,z --target x,y,z [--fov 40 | --lens 35] [--roll 0] [--fstop 2.8|off] [--ease name|x1,y1,x2,y2]
+                                            --fstop: depth of field, focused on the target (lower = more blur)
   canvas key --t 2 --from-view              key the camera the user is looking through right now
   canvas key-set <keyId|index> [same flags] change a key (e.g. --ease snap, --t 3)
   canvas ease-all <name|x1,y1,x2,y2[,px,py,x3,y3,x4,y4…]>  give every camera segment that ease (cuts stay cuts; --from <keyId> copies a key's; --all-shots: every shot)
@@ -286,6 +287,7 @@ function keyFields(flags) {
   if (flags.fov != null) k.fov = num(flags.fov);
   if (flags.lens != null) k.fov = (360 / Math.PI) * Math.atan(12 / num(flags.lens));
   if (flags.roll != null) k.roll = num(flags.roll);
+  if (flags.fstop != null) k.fstop = flags.fstop === false || /^(off|none|false|0)$/i.test(String(flags.fstop)) ? 'off' : num(String(flags.fstop).replace(/^f\//i, ''));
   if (flags.ease != null) k.ease = easeArg(flags.ease);
   if (flags.path != null) k.path = String(flags.path);
   if (['shudder', 'jerks', 'amount', 'shape', 'over', 'shudder-from', 'shudder-to'].some((f) => flags[f] != null)) {
@@ -334,7 +336,7 @@ function formatPrompt(p) {
   if (p.video) lines.push(`video (the latest in the chat): ${p.video.source ? `${p.video.source} (the original; the chat's copy is ${p.video.path})` : `${p.video.path} (the chat's copy)`}`);
   if (c.selection?.length) lines.push(`selected: ${c.selection.join(' | ')}`);
   if (c.time != null) lines.push(`${c.shot ? `shot: ${c.shot}, ` : ''}playhead: ${Number(c.time).toFixed(2)}s of ${c.duration}s, view: ${c.view}${c.key ? `, key: ${c.key}` : ''}`);
-  if (c.camera) lines.push(`camera: pos=${c.camera.position.map((v) => +v.toFixed(2)).join(',')} target=${c.camera.target.map((v) => +v.toFixed(2)).join(',')} fov=${+c.camera.fov.toFixed(1)}`);
+  if (c.camera) lines.push(`camera: pos=${c.camera.position.map((v) => +v.toFixed(2)).join(',')} target=${c.camera.target.map((v) => +v.toFixed(2)).join(',')} fov=${+c.camera.fov.toFixed(1)}${c.camera.fstop ? ` f/${c.camera.fstop}` : ''}`);
   lines.push(p.ask ? `→ these answer your question card ${p.ask}. Carry on with what you were doing, then: canvas say --reply ${p.id} "<one line>"`
     : `→ do it with canvas commands, then: canvas say --reply ${p.id} "<one line on what changed>"`);
   lines.push('→ then run "canvas wait" again so the next canvas prompt reaches you (until the user says stop).');
@@ -621,7 +623,7 @@ const commands = {
     const k = keyFields(flags);
     if (flags['from-view']) {
       const cam = await rpc('camera');
-      k.position ??= cam.position; k.target ??= cam.target; k.fov ??= cam.fov; k.roll ??= cam.roll;
+      k.position ??= cam.position; k.target ??= cam.target; k.fov ??= cam.fov; k.roll ??= cam.roll; if (cam.fstop) k.fstop ??= cam.fstop;
       if (k.t == null) k.t = cam.time;
     }
     const r = await op({ op: 'key.add', ...k });
@@ -630,7 +632,7 @@ const commands = {
   async 'key-set'({ pos, flags }) {
     if (!pos[0]) throw new Error('usage: canvas key-set <keyId|index> --ease snap');
     const k = keyFields(flags);
-    if (flags['from-view']) { const cam = await rpc('camera'); Object.assign(k, { position: cam.position, target: cam.target, fov: cam.fov, ...(cam.roll != null && { roll: cam.roll }) }); }
+    if (flags['from-view']) { const cam = await rpc('camera'); Object.assign(k, { position: cam.position, target: cam.target, fov: cam.fov, ...(cam.roll != null && { roll: cam.roll }), fstop: cam.fstop || 'off' }); }
     const r = await op({ op: 'key.update', ...keyRef(pos[0]), ...k });
     out(`updated key ${r.results[0].id}`);
   },
