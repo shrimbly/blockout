@@ -119,7 +119,7 @@ video in the chat puts it next to the shot frame, the two centred together and i
 and scrub move both); the chat hides until you close the video with its ×.
 
 It runs on [Comfy Cloud](https://docs.comfy.org/agent-tools/mcp) or your own ComfyUI, through the Comfy Cloud
-MCP, `comfy-mcp` or the `comfy` command line. A Seedance 2.5 recipe is included; put your own workflows (API
+MCP, `comfy-mcp` or the `comfy` command line. Seedance 2.5 and HappyWan (Wan 4.0) recipes are included, and you pick the model on the render card; put your own workflows (API
 format) in `scenes/recipes/`. There is no ComfyUI code in Blockout itself.
 
 **Upscale.** Type `/upscale` in the chat to upscale the latest video there (usually your last render) with

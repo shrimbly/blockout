@@ -5,10 +5,11 @@
 // a filled copy. No dependencies; needs Node 18+.
 //
 //   node recipe.mjs list [--root <scene folder>]          built-in recipes and the user's own
+//   node recipe.mjs models [--root <scene folder>]        the render model choices for the card, last pick first
 //   node recipe.mjs slots <workflow.json> [--json]        the slots found in a workflow
 //   node recipe.mjs fill <workflow.json> --out <file> [--video name] [--image name]... [--audio name|none]
 //        [--prompt-file file | --prompt text] [--duration s] [--trim s] [--start s] [--ratio 9:16]
-//        [--resolution 720p] [--seed n|new] [--prefix path] [--set node.input=value]...
+//        [--resolution 720p] [--model name] [--seed n|new] [--prefix path] [--set node.input=value]...
 //   node recipe.mjs folder --root <scene folder> --scene <name> --shot <id>    make a render folder, print it
 
 import fs from 'node:fs';
@@ -97,11 +98,13 @@ export function findSlots(wf) {
   const settings = {};
   if (model) {
     const pick = (name, re, test) => { const k = endsWith(model, re, test); if (k) settings[name] = { node: modelId, input: k, value: model.inputs[k] }; };
-    pick('duration', /(^|[._])(duration|length|seconds)$/i, (v) => typeof v === 'number');
+    // duration: a number, or a list choice in seconds such as HappyWan's "auto" | "2" … "45"
+    pick('duration', /(^|[._])(duration|length|seconds)$/i, (v) => typeof v === 'number' || (isStr(v) && /^(\d+|auto)$/i.test(v)));
     pick('ratio', /(^|[._])(aspect_)?ratio$/i, isStr);
     pick('resolution', /(^|[._])resolution$/i, isStr);
     pick('seed', /(^|[._])(noise_)?seed$/i, (v) => typeof v === 'number');
     pick('generateAudio', /(^|[._])generate_audio$/i, (v) => typeof v === 'boolean');
+    if (isStr(model.inputs.model)) settings.model = { node: modelId, input: 'model', value: model.inputs.model };
   }
   return {
     model: model ? { node: modelId, class: model.class_type } : null,
@@ -184,9 +187,13 @@ export function fillRecipe(recipe, values = {}) {
 
   if (values.prompt != null) { const p = need(s.prompt, 'prompt'); put(p.node, p.input, values.prompt, 'prompt'); }
   const setting = (name, value) => { if (value != null) { const x = need(s.settings[name], name); put(x.node, x.input, value, name); } };
-  setting('duration', values.duration);
+  // a duration the node takes as a list choice ("11") stays a string; a resolution keeps the recipe's case (720p / 720P)
+  const dur = s.settings.duration;
+  setting('duration', values.duration != null && dur && isStr(dur.value) ? String(Math.ceil(values.duration)) : values.duration);
   setting('ratio', values.ratio);
-  setting('resolution', values.resolution);
+  const res = s.settings.resolution?.value;
+  setting('resolution', values.resolution != null && isStr(res) && /[pP]$/.test(res) ? String(values.resolution).replace(/p$/i, res.slice(-1)) : values.resolution);
+  setting('model', values.model);
   setting('seed', values.seed === 'new' ? Math.floor(Math.random() * 2 ** 31) : values.seed);
   const trim = values.trim ?? values.duration;
   if (trim != null && s.trim) put(s.trim.node, 'duration', trim, 'trim');
@@ -202,6 +209,13 @@ export function fillRecipe(recipe, values = {}) {
   const after = findSlots(wf);
   const text = after.prompt?.value || '';
   const named = (kind) => new Set([...text.matchAll(new RegExp(`@${kind}_?(\\d+)`, 'gi'))].map((m) => Number(m[1])));
+  // The tag style follows the model's reference inputs: image_1 → @image_1 (Seedance), image1 → @Image1 (HappyWan,
+  // which reads only @Image1 / @Video1 / @Audio1 and passes any other spelling to the model as plain text).
+  const refKeys = after.model ? Object.keys(wf[after.model.node].inputs).filter((k) => /(^|\.)(image|video|audio)_?\d+$/i.test(k)) : [];
+  const underscore = refKeys.some((k) => /_\d+$/.test(k)), plain = refKeys.some((k) => /[a-z]\d+$/i.test(k));
+  const wrong = plain && !underscore ? /@(image|video|audio)_\d+/gi : underscore && !plain ? /@(image|video|audio)\d+/gi : null;
+  const bad = wrong ? [...new Set(text.match(wrong) || [])] : [];
+  if (bad.length) warnings.push(`this model reads references as ${plain && !underscore ? '@Image1, @Video1, @Audio1' : '@image_1, @video_1, @audio_1'}: rewrite ${bad.join(', ')}`);
   for (const n of named('image')) if (n > after.images.length) warnings.push(`the prompt mentions @image_${n} but there ${after.images.length === 1 ? 'is 1 image' : `are ${after.images.length} images`}`);
   for (const im of after.images) if (text && !named('image').has(im.n) && /@image/i.test(text)) warnings.push(`image ${im.n} is loaded but the prompt never mentions @image_${im.n}`);
   if (named('audio').size && !after.audio) warnings.push('the prompt mentions @audio_1 but there is no audio');
@@ -225,6 +239,36 @@ export function listRecipes(dir) {
       return [{ name: f.replace(/\.json$/, ''), file, notes: fs.existsSync(notes) ? notes : null, example: fs.existsSync(example) ? example : null, model: s.model?.class || null, video: !!s.video, images: s.images.length, audio: !!s.audio }];
     } catch { return []; }
   });
+}
+
+/** What each known model node offers on the render card's Model question. A recipe on any other node is one choice,
+ *  named after the recipe. */
+export const MODEL_CHOICES = {
+  ByteDance2ReferenceNodeV2: [{ model: 'Seedance 2.5', label: 'Seedance 2.5', note: 'Your original workflow' }],
+  HappyWanReferenceToVideoApi: [
+    { model: 'happywan', label: 'HappyWan', note: 'Wan 4.0, up to 45s, sound made with the picture' },
+    { model: 'happywan-prime', label: 'HappyWan Prime', note: 'Faster, costs more per second' },
+  ],
+};
+export const DEFAULT_RECIPE = 'seedance-2.5-reference';
+
+/** The render model choices, as options for the card's Model question: the last pick (settings: { recipe, model },
+ *  from <scene folder>/renders/settings.json) first, then the default recipe, then the rest. Upscale recipes are left
+ *  out. Each is { value: "<recipe>" or "<recipe>:<model>", label, note, recipe, model, file }. */
+export function modelChoices(recipes, settings = {}) {
+  const seen = new Set(), builtin = (r) => path.dirname(path.resolve(r.file || '')) === BUILTIN;
+  const all = recipes.filter((r) => !r.name.startsWith('upscale-') && !seen.has(r.name) && seen.add(r.name)).flatMap((r) => {
+    const known = MODEL_CHOICES[r.model];
+    if (!known) return [{ value: r.name, label: r.name, note: r.model || 'saved recipe', recipe: r.name, model: null, file: r.file }];
+    // a saved recipe on a known node is named after the recipe, so it never looks like the built-in one
+    const own = !builtin(r);
+    return known.map((k) => ({ value: known.length > 1 ? `${r.name}:${k.model}` : r.name, label: own ? (known.length > 1 ? `${r.name} (${k.label})` : r.name) : k.label, note: own ? `Your recipe, ${k.label}` : k.note, recipe: r.name, model: k.model, file: r.file }));
+  });
+  const isLast = (c) => settings.recipe === c.recipe && (!settings.model || !c.model || settings.model === c.model);
+  const rank = (c) => (isLast(c) ? 0 : c.recipe === DEFAULT_RECIPE ? 1 : 2);
+  const last = all.findIndex(isLast);
+  // a card shows at most 8 options
+  return all.map((c, i) => ({ c, i, r: rank(c) === 0 && i !== last ? 2 : rank(c) })).sort((a, b) => a.r - b.r || a.i - b.i).map((x) => x.c).slice(0, 8);
 }
 
 /** Make scenes/renders/<scene>-<shot>-<date>-<time>/ and return its path. */
@@ -262,6 +306,15 @@ const commands = {
     console.log([`your recipes${flags.root && flags.root !== true ? ` (${path.join(String(flags.root), 'recipes')})` : ' (pass --root <scene folder> to list them)'}:`, ...(mine.length ? mine.map(line) : ['  none yet']),
       'built in:', ...listRecipes(BUILTIN).map(line)].join('\n'));
   },
+  models({ flags }) {
+    const root = flags.root && flags.root !== true ? String(flags.root) : null;
+    let settings = {};
+    try { if (root) settings = JSON.parse(fs.readFileSync(path.join(root, 'renders', 'settings.json'), 'utf8')); } catch {}
+    const choices = modelChoices([...(root ? listRecipes(path.join(root, 'recipes')) : []), ...listRecipes(BUILTIN)], settings);
+    if (flags.json) { console.log(JSON.stringify(choices, null, 2)); return; }
+    console.log(['Model choices, last pick first (put them on the card in this order; value = recipe[:model]):',
+      ...choices.map((c) => `  ${c.value}  "${c.label}"  ${c.note}${c.model ? `\n    fill ${c.file} --model "${c.model}"` : `\n    fill ${c.file}`}`)].join('\n'));
+  },
   slots({ pos, flags }) {
     const s = findSlots(readJson(pos[0]));
     console.log(flags.json ? JSON.stringify(s, null, 2) : slotsText(s));
@@ -275,7 +328,7 @@ const commands = {
       video: flags.video, images: flags.image, audio: flags.audio,
       prompt: flags['prompt-file'] ? fs.readFileSync(String(flags['prompt-file']), 'utf8').trim() : flags.prompt,
       duration: numArg(flags.duration, 'duration'), trim: numArg(flags.trim, 'trim'), start: numArg(flags.start, 'start'),
-      ratio: flags.ratio, resolution: flags.resolution, seed: flags.seed === 'new' ? 'new' : numArg(flags.seed, 'seed'), prefix: flags.prefix, set,
+      ratio: flags.ratio, resolution: flags.resolution, model: flags.model, seed: flags.seed === 'new' ? 'new' : numArg(flags.seed, 'seed'), prefix: flags.prefix, set,
     });
     fs.mkdirSync(path.dirname(path.resolve(String(flags.out))), { recursive: true });
     fs.writeFileSync(String(flags.out), JSON.stringify(r.workflow, null, 2) + '\n');
