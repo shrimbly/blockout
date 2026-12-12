@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { imageOf, createDoc, applyOps, migrate, PRIMITIVES, shotList, shotTimeline, PERSON_POSES, PERSON_JOINTS, objectHeight, parseJoints, describe } from '../core/doc.js';
 import { applyTake, nextTakeId, takeLine } from '../core/takes.js';
 import { shotBrief, briefText, describeMove, ratioOf, timelineBrief, timelineText } from '../core/brief.js';
-import { findSlots, fillRecipe, listRecipes, BUILTIN } from '../skills/blockout-render/scripts/recipe.mjs';
+import { findSlots, fillRecipe, listRecipes, modelChoices, BUILTIN } from '../skills/blockout-render/scripts/recipe.mjs';
 import { bezier, sampleCamera, sampleObject, resolveEase, EASES, remapTime, fovToLens, lensToFov, isCut, sweep, splitEase, removeEasePoint, easeName, easeSegments, shudderOffset, lerpFstop } from '../core/curves.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -849,7 +849,7 @@ test('render recipes: slots are found by node type, a fill never touches the rec
   assert.deepEqual([s.video.node, s.video.input, s.video.ref, s.video.direct], ['rv_load', 'file', 'model.reference_videos.video_1', false]);
   assert.deepEqual(s.images.map((i) => [i.n, i.node, i.ref]), [[1, '5', 'model.reference_images.image_1'], [2, '4', 'model.reference_images.image_2']]);
   assert.deepEqual([s.audio.node, s.trim.node, s.save.node, s.prompt.input], ['9', 'rv_cut', 'save', 'model.prompt']);
-  assert.deepEqual(Object.keys(s.settings), ['duration', 'ratio', 'resolution', 'seed', 'generateAudio']);
+  assert.deepEqual(Object.keys(s.settings), ['duration', 'ratio', 'resolution', 'seed', 'generateAudio', 'model']);
 
   const r = fillRecipe(recipe, { video: 'shot.mp4', images: ['a.png', 'b.png', 'c.png'], audio: 'none', prompt: 'Follow @video_1. @image_1 her, @image_2 the room, @image_4 x. @audio_1 plays.', duration: 6, ratio: '16:9', seed: 'new', prefix: 'blockout/s/shot-1', set: { 'seedance.watermark': true } });
   assert.equal(JSON.stringify(recipe), before, 'the recipe is not changed');
@@ -874,7 +874,7 @@ test('render recipes: slots are found by node type, a fill never touches the rec
   assert.throws(() => findSlots({ nodes: [], links: [] }), /Export \(API\)/);
   assert.throws(() => fillRecipe({ a: { class_type: 'SaveVideo', inputs: { filename_prefix: 'x' } } }, { video: 'v.mp4' }), /no video slot/);
   assert.deepEqual(listRecipes(BUILTIN).map((x) => [x.name, x.images, !!x.notes]),
-    [['image-nano-banana-3', 1, true], ['image-nano-banana-pro', 1, true], ['seedance-2.5-reference', 2, true], ['upscale-seedvr2-7b', 0, true], ['upscale-seedvr2-core', 0, true]]);
+    [['happywan-reference', 2, true], ['image-nano-banana-3', 1, true], ['image-nano-banana-pro', 1, true], ['seedance-2.5-reference', 2, true], ['upscale-seedvr2-7b', 0, true], ['upscale-seedvr2-core', 0, true]]);
   // image mode's recipe: the frame, the prompt, aspect, size and seed are all slots fill can set
   const still = fillRecipe(JSON.parse(fs.readFileSync(path.join(BUILTIN, 'image-nano-banana-pro.json'), 'utf8')),
     { images: ['frame.png'], prompt: 'A finished photo', ratio: '4:5', resolution: '4K', seed: 7 });
@@ -903,8 +903,38 @@ test('render recipes: slots are found by node type, a fill never touches the rec
   assert.equal(core['66:105'].inputs.value, true);
   assert.equal(fillRecipe(core, { video: 'in.mp4', set: { '66:52.unet_name': 'seedvr2_7b_sharp_int8_convrot.safetensors' } }).workflow['66:52'].inputs.unet_name, 'seedvr2_7b_sharp_int8_convrot.safetensors');
   // the recipe ships the full prompt it was made from, as the example every new prompt is adapted from
-  const example = fs.readFileSync(listRecipes(BUILTIN).find((r) => r.example).example, 'utf8');
+  const example = fs.readFileSync(listRecipes(BUILTIN).find((x) => x.name === 'seedance-2.5-reference').example, 'utf8');
   assert.ok(example.length > 4500 && /^References: /.test(example) && /\n9\.63–10\.5s: /.test(example) && !/\[[A-Z][A-Z _-]+\]/.test(example));
+});
+
+test('render models: HappyWan is a recipe beside Seedance, picked on the card with the last pick first', () => {
+  const hw = JSON.parse(fs.readFileSync(path.join(BUILTIN, 'happywan-reference.json'), 'utf8'));
+  const s = findSlots(hw);
+  assert.equal(s.model.class, 'HappyWanReferenceToVideoApi');
+  assert.deepEqual([s.video.ref, s.audio.ref, s.images.map((i) => i.ref)], ['model.reference_videos.video1', 'model.reference_audios.audio1', ['model.reference_images.image1', 'model.reference_images.image2']]);
+  assert.deepEqual([s.settings.duration.value, s.settings.resolution.value, s.settings.model.value], ['10', '720P', 'happywan']);
+  // the duration is a list choice in whole seconds (text), the resolution keeps the node's case, the model is set by --model
+  const r = fillRecipe(hw, { video: 'b.mp4', images: ['a.png', 'b.png', 'c.png'], audio: 'a.m4a', prompt: 'Follow @Video1 and @video_1. @Image1 @Image2 @Image3. @Audio1.', duration: 10.4, resolution: '1080p', model: 'happywan-prime' });
+  const m = r.workflow.happywan.inputs;
+  assert.deepEqual([m['model.duration'], m['model.resolution'], m.model, m['model.reference_images.image3']], ['11', '1080P', 'happywan-prime', ['image_3', 0]]);
+  assert.deepEqual(r.warnings, ['this model reads references as @Image1, @Video1, @Audio1: rewrite @video_1']);
+  // Seedance reads @image_1: HappyWan's spelling there is flagged the other way
+  const sd = JSON.parse(fs.readFileSync(path.join(BUILTIN, 'seedance-2.5-reference.json'), 'utf8'));
+  assert.ok(fillRecipe(sd, { prompt: '@Video1 @image_1 @image_2 @audio_1' }).warnings.some((w) => /reads references as @image_1.*@Video1/.test(w)));
+  // its example prompt is the user's original, respelled for HappyWan
+  const ex = fs.readFileSync(listRecipes(BUILTIN).find((x) => x.name === 'happywan-reference').example, 'utf8');
+  assert.ok(ex.length > 4500 && /@Video1/.test(ex) && !/@(video|image|audio)_\d/.test(ex));
+
+  // the card's choices: Seedance first by default, the last pick first after a render, no upscale or image recipes
+  const all = listRecipes(BUILTIN);
+  assert.deepEqual(modelChoices(all).map((c) => c.value), ['seedance-2.5-reference', 'happywan-reference:happywan', 'happywan-reference:happywan-prime']);
+  assert.deepEqual(modelChoices(all, { recipe: 'happywan-reference', model: 'happywan-prime' }).map((c) => c.label), ['HappyWan Prime', 'Seedance 2.5', 'HappyWan']);
+  const mine = [{ name: 'my-look', file: '/x/my-look.json', model: 'SomeNode' }, ...all];
+  assert.deepEqual(modelChoices(mine, { recipe: 'my-look' }).map((c) => c.value)[0], 'my-look');
+  // a saved recipe on the Seedance node is named after itself; the card never gets more than 8 choices
+  assert.equal(modelChoices([{ name: 'my-sd', file: '/x/my-sd.json', model: 'ByteDance2ReferenceNodeV2' }, ...all]).find((c) => c.recipe === 'my-sd').label, 'my-sd');
+  const many = Array.from({ length: 9 }, (_, i) => ({ name: `r${i}`, file: `/x/r${i}.json`, model: 'X' }));
+  assert.equal(modelChoices([...many, ...all]).length, 8);
 });
 
 test('image mode: the image op keeps the still settings, and takes live outside the doc', () => {
