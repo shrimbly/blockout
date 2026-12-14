@@ -154,6 +154,24 @@ try {
   ok(imgPath && fs.existsSync(imgPath), 'canvas wait lists the image as a file the agent can open');
   cli('say', '--reply', gotImg.match(/\[canvas prompt (\w+)\]/)[1], 'Looked at it');
 
+  // images on an agent reply open in the image viewer (not a new tab) and step through the chat's images
+  const wide = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAQAAAACCAIAAADwyuo0AAAAEElEQVR4nGP4z8AARwzIHABvqgf5gNwAKAAAAABJRU5ErkJggg==', 'base64');
+  fs.writeFileSync(path.join(dir, 'look-a.png'), png); fs.writeFileSync(path.join(dir, 'look-b.png'), wide);
+  cli('say', 'Two angles', '--attach', `${path.join(dir, 'look-a.png')},${path.join(dir, 'look-b.png')}`);
+  await page.waitForSelector('.chat-files .chat-img:nth-child(2) img');
+  await page.waitForFunction(() => [...document.querySelectorAll('.chat-files .chat-img img')].every((i) => i.complete));
+  const tabs = page.context().pages().length;
+  await page.click('.chat-files .chat-img >> nth=0');
+  await page.waitForSelector('.take-view:not([hidden]) .tv-take');
+  ok(page.context().pages().length === tabs && await page.textContent('.tv-title') === 'look-a.png', 'a reply image opens in the image viewer, named, not in a new tab');
+  ok(await page.isHidden('.tv-use') && await page.isHidden('.tv-seg') && await page.isVisible('.tv-dl') && await page.isVisible('.tv-reel-wrap'), 'in video mode it shows Download and the reel, not Add to image prompt or Compare');
+  await page.keyboard.press('ArrowRight');
+  await page.waitForTimeout(350);
+  ok(await page.textContent('.tv-title') === 'look-b.png' && await page.textContent('.tv-meta') === '4 × 2', '→ steps to the next image in the chat');
+  await page.keyboard.press('Escape');
+  await page.waitForSelector('.take-view', { state: 'hidden', timeout: 2000 }).catch(() => {});
+  ok(await page.isHidden('.take-view'), 'Esc closes the viewer');
+
   // single click aims the camera at the clicked point
   cli('view', 'free');
   await page.waitForTimeout(200);

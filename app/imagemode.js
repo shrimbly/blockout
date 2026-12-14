@@ -577,6 +577,13 @@ export function mountImageMode({ viewport, beside, compare, chat }) {
   let view = 'wipe'; try { view = localStorage.getItem(WIPE_KEY) || 'wipe'; } catch {}
   let wipe = 0.5, peek = false;
   const tvImg = h('img.tv-take', { alt: '', draggable: false });
+  // a plain image whose thumbnail hadn't loaded yet (lazy, off screen) learns its real shape once it shows here
+  tvImg.addEventListener('load', () => {
+    const t = openId && takeById(openId);
+    if (!t?.plain || t.width || !tvImg.naturalWidth) return;
+    Object.assign(t, { width: tvImg.naturalWidth, height: tvImg.naturalHeight, aspect: `${tvImg.naturalWidth}:${tvImg.naturalHeight}` });
+    reelKey = ''; placeTake(); paintCaption(); paintReel();
+  });
   const tvFrame = h('img.tv-frame', { alt: 'Blockout', draggable: false });
   const tvBefore = h('div.tv-before', {}, tvFrame);
   const tvGrip = h('div.tv-grip', { title: 'Drag to compare (or ← →)', tabindex: 0, role: 'slider', 'aria-label': 'Compare: blockout to take', 'aria-valuemin': 0, 'aria-valuemax': 100 }, icon('chevronLeft'), icon('chevronRight'));
@@ -617,7 +624,7 @@ export function mountImageMode({ viewport, beside, compare, chat }) {
 
   // a request's input images (its layout capture and photos) browse as their own set: real takes where they are
   // captures, else plain images ({ plain: true, src })
-  let inputs = null, inputEls = [];
+  let inputs = null, inputEls = [], inputsChat = false; // inputsChat: the set is the images the agent sent in the chat
   const takeById = (id) => store.takes.find((t) => t.id === id) || inputs?.find((t) => t.id === id);
   const srcOf = (t) => t.src || `/images/${t.file}`;
   // what the gallery steps through: the generated images (and the open capture, if a capture is open)
@@ -630,7 +637,7 @@ export function mountImageMode({ viewport, beside, compare, chat }) {
       reelKey = key;
       tvReel.replaceChildren(...list.map((t) => {
         const [a, b] = aspectOf(t.aspect);
-        return h('button.tv-reel-item', { type: 'button', role: 'option', 'data-take': t.id, title: t.capture ? `Capture ${takeNo(t)}` : `Take ${takeNo(t)}`, style: { width: `${Math.round(52 * a / b)}px` },
+        return h('button.tv-reel-item', { type: 'button', role: 'option', 'data-take': t.id, title: t.plain ? t.name : t.capture ? `Capture ${takeNo(t)}` : `Take ${takeNo(t)}`, style: { width: `${Math.round(52 * a / b)}px` },
           onClick: () => goTake(t.id) },
           t.status === 'done' ? h('img', { src: srcOf(t), alt: '', loading: 'lazy', draggable: false })
             : t.frame ? h('img.is-ghost', { src: `/images/${t.frame}`, alt: '', draggable: false }) : null,
@@ -680,7 +687,7 @@ export function mountImageMode({ viewport, beside, compare, chat }) {
     }
     if (closing && id) return;
     const was = openId;
-    if (!id) inputs = null;
+    if (!id) { inputs = null; inputsChat = false; }
     if (id && !was) { const o = from || findTile(id)?.querySelector('img'); origin = o?.getBoundingClientRect?.() || null; } // measured now: the tiles re-render below
     openId = id && takeById(id) ? id : null;
     peek = false;
@@ -739,7 +746,9 @@ export function mountImageMode({ viewport, beside, compare, chat }) {
       button({ icon: 'retry', label: 'Try again', title: 'Generate this take again, same images and prompt', onClick: () => retry(t) }));
     tvSeg.value = view;
     tvSeg.hidden = !canWipe;
-    dlBtn.hidden = !done; useBtn.hidden = !done || (t.plain && !t.file);
+    // Add to image prompt is an image mode action: in video mode the viewer is just for looking (and download)
+    dlBtn.hidden = !done; useBtn.hidden = !done || (t.plain && !t.file) || !isImage();
+    tvFoot.querySelector('.tv-sep--use').hidden = useBtn.hidden;
     moreBtn.hidden = !!t.plain;
     const used = done && inPrompt(t);
     useBtn.querySelector('.cc-btn__label').textContent = used ? 'In the image prompt' : 'Add to image prompt';
@@ -762,6 +771,13 @@ export function mountImageMode({ viewport, beside, compare, chat }) {
   function paintCaption() {
     const t = openId && takeById(openId);
     if (!t) return;
+    if (inputs && inputsChat) {
+      // an image from the chat: its name and size
+      tvTitle.textContent = t.plain ? t.name : t.capture ? `Capture ${takeNo(t)}` : `Take ${takeNo(t)}`;
+      tvMeta.textContent = [t.plain ? '' : t.capture ? 'Blockout' : IMAGE_MODELS[t.model]?.label || t.model, t.width && t.height ? `${t.width} × ${t.height}` : ''].filter(Boolean).join(' · ');
+      tvMeta.title = t.plain ? '' : t.prompt || '';
+      return;
+    }
     if (inputs) {
       // an input image: what it does in the request (the first sets the layout)
       const i = inputs.findIndex((x) => x.id === t.id);
@@ -1043,21 +1059,26 @@ export function mountImageMode({ viewport, beside, compare, chat }) {
   chat?.setTakesView?.(takesBlock);
   // a frame or reference in an image request opens as its take (Use this camera and the rest are in its ⋯)
   // (an image the agent attached to a reply is a copy: it matches its take by the name it was sent with)
-  chat?.setImageOpen?.((file, from, name, group) => {
+  chat?.setImageOpen?.((file, from, name, group, { chat: fromChat = false } = {}) => {
     const match = (f, n) => store.takes.find((x) => x.file && (x.file === f || x.file === n));
-    if (!group) { const t = match(file, name); if (!t) return false; inputs = null; openTake(t.id, from); return true; }
+    if (!group) { const t = match(file, name); if (!t) return false; inputs = null; inputsChat = false; openTake(t.id, from); return true; }
     // a request's input images: the set it was sent with, in order, captures as their takes
     if (openId) return true;
-    const imgs = inputEls = [...(from?.closest('.chat-imgs')?.querySelectorAll('img') || [])];
-    inputs = group.map((g, i) => {
+    const near = [...(from?.closest('.chat-imgs')?.querySelectorAll('img') || [])];
+    const imgs = group.map((g, i) => g.el || near[i]);
+    inputsChat = fromChat;
+    const all = group.map((g, i) => {
       const t = match(g.file, g.name);
       if (t) return t;
       const el = imgs[i], w = el?.naturalWidth, hh = el?.naturalHeight;
       return { id: `input:${g.file || g.url}`, plain: true, status: 'done', seen: true, src: g.url, name: g.name || g.file || 'image',
         file: g.url?.startsWith('/images/') ? g.file : null, aspect: w && hh ? `${w}:${hh}` : '1:1', width: w, height: hh };
     });
-    const at = group.findIndex((g) => g.file === file);
-    openTake(inputs[Math.max(0, at)].id, from); return true;
+    // the same take sent in two replies is one stop in the set (its first place), so stepping never stalls on it
+    const at = Math.max(0, imgs.indexOf(from) >= 0 ? imgs.indexOf(from) : group.findIndex((g) => g.file === file));
+    const first = all.map((t, i) => all.findIndex((x) => x.id === t.id) === i);
+    inputs = all.filter((_, i) => first[i]); inputEls = imgs.filter((_, i) => first[i]);
+    openTake(all[at].id, from); return true;
   });
 
   return { barSeg, setMode, onLayout, toggle: () => setMode(isImage() ? 'video' : 'image'), dock, openTake };
