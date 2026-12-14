@@ -1065,17 +1065,20 @@ export function mountImageMode({ viewport, beside, compare, chat }) {
     // a request's input images: the set it was sent with, in order, captures as their takes
     if (openId) return true;
     const near = [...(from?.closest('.chat-imgs')?.querySelectorAll('img') || [])];
-    const imgs = inputEls = group.map((g, i) => g.el || near[i]);
+    const imgs = group.map((g, i) => g.el || near[i]);
     inputsChat = fromChat;
-    inputs = group.map((g, i) => {
+    const all = group.map((g, i) => {
       const t = match(g.file, g.name);
       if (t) return t;
       const el = imgs[i], w = el?.naturalWidth, hh = el?.naturalHeight;
       return { id: `input:${g.file || g.url}`, plain: true, status: 'done', seen: true, src: g.url, name: g.name || g.file || 'image',
         file: g.url?.startsWith('/images/') ? g.file : null, aspect: w && hh ? `${w}:${hh}` : '1:1', width: w, height: hh };
     });
-    const at = group.findIndex((g) => g.file === file);
-    openTake(inputs[Math.max(0, at)].id, from); return true;
+    // the same take sent in two replies is one stop in the set (its first place), so stepping never stalls on it
+    const at = Math.max(0, imgs.indexOf(from) >= 0 ? imgs.indexOf(from) : group.findIndex((g) => g.file === file));
+    const first = all.map((t, i) => all.findIndex((x) => x.id === t.id) === i);
+    inputs = all.filter((_, i) => first[i]); inputEls = imgs.filter((_, i) => first[i]);
+    openTake(all[at].id, from); return true;
   });
 
   return { barSeg, setMode, onLayout, toggle: () => setMode(isImage() ? 'video' : 'image'), dock, openTake };
