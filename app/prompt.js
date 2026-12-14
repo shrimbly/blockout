@@ -461,9 +461,14 @@ export function mountPrompt(root, { viewport, corner, beside, compare }) {
           ...(compare && f.compare?.url ? [compareBtn(f, v)] : []),
           ...(beside ? [besideBtn(f, v)] : [])));
     }
-    return h('a.chat-img', { href: f.url, target: '_blank', rel: 'noopener', title: f.name,
-      // an image mode take sent with a reply opens in the take lightbox, not a new tab
-      onClick: (e) => { if (openImage?.(f.file, e.currentTarget.querySelector('img'), f.name)) e.preventDefault(); } },
+    // an image on a reply opens in the image viewer (a take as its take), stepping through every image the agent
+    // sent in this chat; a new tab only when the viewer isn't there
+    return h('a.chat-img', { href: f.url, target: '_blank', rel: 'noopener', title: f.name, 'data-file': f.file, 'data-name': f.name || '',
+      onClick: (e) => {
+        const all = [...(e.currentTarget.closest('[role="log"]') || e.currentTarget.parentNode).querySelectorAll('.chat-files a.chat-img')];
+        const group = all.map((a) => ({ file: a.dataset.file, name: a.dataset.name || a.dataset.file, url: a.getAttribute('href'), el: a.querySelector('img') }));
+        if (openImage?.(f.file, e.currentTarget.querySelector('img'), f.name, group, { chat: true })) e.preventDefault();
+      } },
       h('img', { src: f.url, alt: f.name, loading: 'lazy' }));
   }
   const peekText = (m) => m.kind === 'ask' ? `Has a question: ${m.ask?.questions?.[0]?.q || m.text}` : m.text || (m.files?.length ? `Sent ${m.files.length === 1 ? `a ${m.files[0].type === 'video' ? 'video' : 'file'}` : `${m.files.length} files`}` : '');
