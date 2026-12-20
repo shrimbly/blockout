@@ -71,6 +71,32 @@ try {
   await page.waitForFunction(() => window.canvas?.store.doc && window.canvas.viewport.meshes.size === 2);
   ok(true, 'page loads the scene');
 
+  // With sun [6, 10, 4], a point 7 cm up the post casts onto the floor 4.2 cm left and 2.8 cm back.
+  // Check actual pixels through the export renderer, both isolated and with the rest of the set.
+  const shadows = await page.evaluate(async () => {
+    const THREE = await import('three');
+    const v = window.canvas.viewport;
+    const post = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.1, 0.04), new THREE.MeshStandardMaterial());
+    post.castShadow = true;
+    const canvas = document.createElement('canvas');
+    canvas.width = canvas.height = 256;
+    const ctx = canvas.getContext('2d');
+    const sample = (x, only) => {
+      post.position.set(x, 0.05, 0);
+      ctx.drawImage(v.renderShot(0, 256, 256, { from: [x, 0.3, 0], target: [x, 0, 0], up: [0, 0, -1],
+        grid: false, fov: 40, only, extra: [post] }), 0, 0);
+      const floor = (dx) => {
+        const p = new THREE.Vector3(x + dx, 0, -0.028).project(v.off.cam);
+        return ctx.getImageData((1 + p.x) * 128, (1 - p.y) * 128, 1, 1).data[1];
+      };
+      return floor(0.042) - floor(-0.042);
+    };
+    const values = [sample(0, new Set()), sample(80), sample(-80)];
+    post.geometry.dispose(); post.material.dispose();
+    return values;
+  });
+  ok(shadows.every((v) => v > 35), `a 10 cm post shadows the floor at x = 0, 80 and -80 m (contrast ${shadows})`);
+
   // click the tower to select it
   const towerPt = () => page.evaluate(() => {
     const v = window.canvas.viewport; const m = v.meshes.get('tower').mesh;

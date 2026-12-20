@@ -10,6 +10,7 @@ import { buildGeometry } from './geometry.js';
 import { isCut, sampleCamera, sampleObject, remapTime, fovToLens, lensToFov, fmtFstop, bezier } from '/core/curves.js';
 import { imageOf, aspectOf } from '/core/doc.js';
 import { Dof } from './dof.js';
+import { fitSunShadow } from './shadows.js';
 import { store } from './store.js';
 import { toast } from './ui/kit.js';
 
@@ -117,8 +118,6 @@ export class Viewport {
     this.sun = new THREE.DirectionalLight(0xffffff, 2.4);
     this.sun.castShadow = true;
     this.sun.shadow.mapSize.set(2048, 2048);
-    const sc = this.sun.shadow.camera; sc.left = -30; sc.right = 30; sc.top = 30; sc.bottom = -30; sc.near = 0.5; sc.far = 120;
-    this.sun.shadow.bias = -0.0004; this.sun.shadow.normalBias = 0.02; this.sun.shadow.radius = 3;
     this.scene.add(this.hemi, this.sun, this.sun.target);
 
     this.groundMat = new THREE.MeshStandardMaterial({ color: 0xdedbd4, roughness: 1 });
@@ -581,7 +580,6 @@ export class Viewport {
     this.ground.visible = env.ground;
     this.grid.visible = env.grid;
     this.scene.fog = env.fog > 0 ? new THREE.FogExp2(bg, env.fog) : null;
-    this.sun.position.fromArray(env.sun).normalize().multiplyScalar(40);
 
     const seen = new Set();
     for (const o of doc.objects) {
@@ -886,7 +884,10 @@ export class Viewport {
     if (!m?.mixer) return;
     const action = remapTime(timeline, t) + (timeline.start || 0);
     const ct = (action - (o.params.offset || 0)) * (o.params.speed ?? 1);
-    m.mixer.setTime(Math.min(Math.max(0, ct), Math.max(0, m.clipLength - 1e-4)));
+    const time = Math.min(Math.max(0, ct), Math.max(0, m.clipLength - 1e-4));
+    // Reuse skinned bounds while paused. A new pose needs a fresh box for the shadow pass.
+    if (time !== m.mixer.time) m.model.traverse((c) => { if (c.isSkinnedMesh) c.boundingBox = null; });
+    m.mixer.setTime(time);
   }
 
   _rebuildObjPath() {
@@ -931,6 +932,7 @@ export class Viewport {
       this._updateRig();
     } else if (camDirty) this._applyRoll(this.shotCam, this.shotOrbit, this.shotRoll);
     const fstop = view === 'shot' ? this.shotFstop : this.freeFstop;
+    fitSunShadow(this.sun, store.doc.env.sun, this.objects, this.ground, this.activeCam);
     if (fstop) {
       if (this.dof?.renderer !== this.renderer) { this.dof?.dispose(); this.dof = new Dof(64); this.dof.renderer = this.renderer; }
       const cam = this.activeCam;
@@ -1025,6 +1027,7 @@ export class Viewport {
     if (only) for (const [id, m] of this.meshes) if (!only.has(id)) { restore.push([m.mesh, m.mesh.visible]); m.mesh.visible = false; }
     if (extra?.length) this.scene.add(...extra);
     this.poseObjects(t, timeline);
+    fitSunShadow(this.sun, store.doc.env.sun, this.objects, this.ground, cam, extra);
     if (lens && dof) {
       if (!this.off.dof) this.off.dof = new Dof(160); // more samples than the live view: exports want smooth bokeh
       this.off.dof.render(renderer, this.scene, cam, lens);

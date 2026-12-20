@@ -259,6 +259,74 @@ test('person detail: high or low per person, else the scene\'s env.people', () =
   assert.equal(migrate({ objects: [] }).env.people, 'high');
 });
 
+test('shadow fit covers the floor under an elevated object, including a vertical and low sun', async () => {
+  const THREE = await import('three');
+  const { fitSunShadow } = await import('../app/shadows.js');
+  const sun = new THREE.DirectionalLight(), camera = new THREE.PerspectiveCamera();
+  const ground = new THREE.Mesh(new THREE.PlaneGeometry(600, 600));
+  const post = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.1, 0.04));
+  post.castShadow = true;
+  post.position.set(80, 3, 0);
+  for (const dir of [[0, 1, 0], [1, 0.05, 0], [6, 10, 4]]) {
+    fitSunShadow(sun, dir, post, ground, camera);
+    sun.updateMatrixWorld(); sun.target.updateMatrixWorld();
+    sun.shadow.updateMatrices(sun);
+    const axis = new THREE.Vector3(...dir).normalize();
+    assert.ok(sun.position.clone().sub(sun.target.position).distanceTo(axis) < 1e-10);
+    for (const p of [post.position.clone(), post.position.clone().addScaledVector(axis, -3 / axis.y)]) {
+      const uv = p.applyMatrix4(sun.shadow.matrix);
+      assert.ok(uv.toArray().every((v) => v > 0 && v < 1), `sun ${dir} covers ${uv.toArray()}`);
+    }
+    assert.ok(sun.shadow.normalBias < 0.001);
+  }
+});
+
+test('shot overscan matches the export and hidden objects do not widen the shadow map', async () => {
+  const THREE = await import('three');
+  const { fitSunShadow } = await import('../app/shadows.js');
+  const camera = new THREE.PerspectiveCamera(40, 16 / 9, 0.05, 2000);
+  camera.position.set(80, 0.3, 0.6); camera.lookAt(80, 0, 0);
+  const sun = new THREE.DirectionalLight(), objects = new THREE.Group();
+  const ground = new THREE.Mesh(new THREE.PlaneGeometry(600, 600));
+  const post = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.1, 0.04));
+  post.castShadow = true;
+  const far = post.clone();
+  post.position.x = 80;
+  objects.add(post, far);
+  const fit = () => {
+    fitSunShadow(sun, [6, 10, 4], objects, ground, camera);
+    const { left, right, top, bottom } = sun.shadow.camera;
+    return [left, top, right - left, top - bottom];
+  };
+  const shot = fit();
+  assert.ok(shot[2] < 5);
+  camera.setViewOffset(960, 540, -160, -130, 1280, 800);
+  assert.deepEqual(fit(), shot);
+  ground.visible = false;
+  assert.ok(fit()[2] > 50);
+  far.visible = false;
+  assert.ok(fit()[2] < 0.25);
+});
+
+test('skinned shadows follow the posed bones even when the mesh has a cached rest box', async () => {
+  const THREE = await import('three');
+  const { fitSunShadow } = await import('../app/shadows.js');
+  const sun = new THREE.DirectionalLight(), geo = new THREE.BoxGeometry();
+  const n = geo.attributes.position.count;
+  geo.setAttribute('skinIndex', new THREE.Uint16BufferAttribute(new Uint16Array(n * 4), 4));
+  geo.setAttribute('skinWeight', new THREE.Float32BufferAttribute(Array.from({ length: n * 4 }, (_, i) => i % 4 ? 0 : 1), 4));
+  const skin = new THREE.SkinnedMesh(geo), bone = new THREE.Bone();
+  skin.add(bone); skin.bind(new THREE.Skeleton([bone]));
+  skin.castShadow = true;
+  skin.computeBoundingBox();
+  for (const x of [0, 10, -20]) {
+    bone.position.x = x;
+    fitSunShadow(sun, [0, 1, 0], skin, { visible: false }, new THREE.PerspectiveCamera());
+    const { left, right } = sun.shadow.camera;
+    assert.ok(left <= -x - 0.5 && right >= -x + 0.5 && right - left < 2);
+  }
+});
+
 test('a mannequin exists for every body: closed parts, 1 unit tall, feet on the ground, facing +z', async () => {
   const { mannequin, BODIES } = await import('../app/mannequin.js');
   assert.deepEqual(Object.keys(BODIES).sort(), [...PRIMITIVES.person.choices.body].sort());
